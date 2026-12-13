@@ -1,8 +1,8 @@
 import csv
 import io
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import extract
+from sqlalchemy.orm import joinedload
 
 from ..models import ClassGroup, Department, Leave, OD, RequestStatus, User
 
@@ -37,9 +37,22 @@ def build_report_filters(args):
     }
 
 
+def _month_date_bounds(year, month_number):
+    month_start = date(year, month_number, 1)
+    if month_number == 12:
+        return month_start, date(year + 1, 1, 1)
+    return month_start, date(year, month_number + 1, 1)
+
+
 def query_report_rows(filters):
     if filters["request_type"] == "leave":
-        query = Leave.query.join(User, User.id == Leave.requested_by)
+        query = (
+            Leave.query.join(User, User.id == Leave.requested_by)
+            .options(
+                joinedload(Leave.requester).joinedload(User.department),
+                joinedload(Leave.requester).joinedload(User.class_group),
+            )
+        )
         if filters["department_id"]:
             query = query.filter(User.department_id == filters["department_id"])
         if filters["class_group_id"]:
@@ -47,13 +60,20 @@ def query_report_rows(filters):
         if filters["status"]:
             query = query.filter(Leave.status == filters["status"])
         if filters["year"] and filters["month_number"]:
+            month_start, next_month_start = _month_date_bounds(filters["year"], filters["month_number"])
             query = query.filter(
-                extract("year", Leave.start_date) == filters["year"],
-                extract("month", Leave.start_date) == filters["month_number"],
+                Leave.start_date >= month_start,
+                Leave.start_date < next_month_start,
             )
         return query.order_by(Leave.applied_on.desc()).all()
 
-    query = OD.query.join(User, User.id == OD.requested_by)
+    query = (
+        OD.query.join(User, User.id == OD.requested_by)
+        .options(
+            joinedload(OD.requester).joinedload(User.department),
+            joinedload(OD.requester).joinedload(User.class_group),
+        )
+    )
     if filters["department_id"]:
         query = query.filter(User.department_id == filters["department_id"])
     if filters["class_group_id"]:
@@ -61,9 +81,10 @@ def query_report_rows(filters):
     if filters["status"]:
         query = query.filter(OD.status == filters["status"])
     if filters["year"] and filters["month_number"]:
+        month_start, next_month_start = _month_date_bounds(filters["year"], filters["month_number"])
         query = query.filter(
-            extract("year", OD.event_date) == filters["year"],
-            extract("month", OD.event_date) == filters["month_number"],
+            OD.event_date >= month_start,
+            OD.event_date < next_month_start,
         )
     return query.order_by(OD.applied_on.desc()).all()
 

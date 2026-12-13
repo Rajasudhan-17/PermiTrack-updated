@@ -29,7 +29,8 @@ def index():
     if current_app.config.get("TESTING"):
         if current_user.is_authenticated:
             from ..models import ClassGroup, Department, Leave, OD, Role, User, AuditLog, LoginAttempt, RequestStatus, utcnow
-            from ..services.risk_scoring import calculate_leave_risk, calculate_od_risk
+            from ..services.risk_scoring import build_risk_context, calculate_leave_risk, calculate_od_risk
+            from sqlalchemy.orm import joinedload
             from datetime import timedelta, date
 
             metrics = {}
@@ -75,14 +76,19 @@ def index():
                 
                 pending_leaves = []
                 if student_ids:
-                    pending_leaves = Leave.query.filter(
-                        Leave.requested_by.in_(student_ids),
-                        Leave.status == RequestStatus.PENDING.value
-                    ).all()
-                    
+                    pending_leaves = (
+                        Leave.query.options(joinedload(Leave.requester))
+                        .filter(
+                            Leave.requested_by.in_(student_ids),
+                            Leave.status == RequestStatus.PENDING.value,
+                        )
+                        .all()
+                    )
+
+                risk_ctx = build_risk_context([l.requested_by for l in pending_leaves])
                 leaves_with_risk = []
                 for l in pending_leaves:
-                    score, level, reasons = calculate_leave_risk(l)
+                    score, level, reasons = calculate_leave_risk(l, risk_context=risk_ctx)
                     leaves_with_risk.append((l, score, level, reasons))
                 
                 leaves_with_risk.sort(key=lambda x: x[1], reverse=True)
@@ -104,25 +110,35 @@ def index():
                 }
             elif current_user.role == Role.MENTOR.value:
                 mentees = User.query.filter_by(mentor_id=current_user.id).all()
+                mentee_ids = [m.id for m in mentees]
+                risk_ctx = build_risk_context(mentee_ids)
+                pending_by_student = {}
+                if mentee_ids:
+                    pending_m_leaves = (
+                        Leave.query.options(joinedload(Leave.requester))
+                        .filter(
+                            Leave.requested_by.in_(mentee_ids),
+                            Leave.status == RequestStatus.PENDING.value,
+                        )
+                        .all()
+                    )
+                    for l in pending_m_leaves:
+                        pending_by_student.setdefault(l.requested_by, []).append(l)
+
                 mentee_data = []
                 alerts = []
                 for m in mentees:
-                    ninety_days_ago = utcnow() - timedelta(days=90)
-                    app_leaves = Leave.query.filter(Leave.requested_by == m.id, Leave.status == RequestStatus.APPROVED.value, Leave.start_date >= ninety_days_ago.date()).all()
-                    app_leave_days = sum((l.end_date - l.start_date).days + 1 for l in app_leaves)
-                    app_ods = OD.query.filter(OD.requested_by == m.id, OD.status == RequestStatus.APPROVED.value, OD.event_date >= ninety_days_ago.date()).all()
-                    app_od_days = len(app_ods)
-                    tot_abs = app_leave_days + app_od_days
+                    metrics_m = risk_ctx.get(m.id, {})
+                    tot_abs = metrics_m.get("approved_leave_days", 0) + metrics_m.get("approved_od_count", 0)
                     attendance = max(0, round(((90 - tot_abs) / 90) * 100, 1))
-                    
-                    pending_m_leaves = Leave.query.filter_by(requested_by=m.id, status=RequestStatus.PENDING.value).all()
+
                     is_high_risk = False
-                    for l in pending_m_leaves:
-                        s, lev, _ = calculate_leave_risk(l)
+                    for l in pending_by_student.get(m.id, []):
+                        s, lev, _ = calculate_leave_risk(l, risk_context=risk_ctx)
                         if lev == "High":
                             is_high_risk = True
                             alerts.append(f"{m.full_name or m.username}'s risk score has risen to High ({s}/100) due to pending request anomalies.")
-                    
+
                     mentee_data.append({
                         "user": m,
                         "attendance": attendance,

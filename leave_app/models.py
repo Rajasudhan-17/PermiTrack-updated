@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 
 from flask_login import UserMixin
+from sqlalchemy import text
 from sqlalchemy.ext.hybrid import hybrid_property
 
 from .extensions import db
@@ -86,6 +87,10 @@ class User(UserMixin, db.Model):
         db.Index("ix_user_department_role", "department_id", "role"),
         db.Index("ix_user_class_group_id", "class_group_id"),
         db.Index("ix_user_faculty_id", "faculty_id"),
+        db.Index("ix_user_mentor_id", "mentor_id"),
+        db.Index("ix_user_lower_username", text("lower(username)")),
+        db.Index("ix_user_lower_email", text("lower(email)")),
+        db.Index("ix_user_lower_register_number", text("lower(register_number)")),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -167,6 +172,7 @@ class Leave(db.Model):
         db.Index("ix_leave_requested_by_status", "requested_by", "status"),
         db.Index("ix_leave_status_applied_on", "status", "applied_on"),
         db.Index("ix_leave_start_end", "start_date", "end_date"),
+        db.Index("ix_leave_status_start_end", "status", "start_date", "end_date"),
         db.Index("ix_leave_approved_by", "approved_by"),
     )
 
@@ -205,6 +211,8 @@ class OD(db.Model):
         db.Index("ix_od_faculty_id_status", "faculty_id", "status"),
         db.Index("ix_od_status_applied_on", "status", "applied_on"),
         db.Index("ix_od_event_date", "event_date"),
+        db.Index("ix_od_status_event_date", "status", "event_date"),
+        db.Index("ix_od_event_coordinator_status", "event_coordinator_id", "status"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -310,7 +318,7 @@ class AuditLog(db.Model):
 class APIToken(db.Model):
     __tablename__ = "api_token"
     __table_args__ = (
-        db.Index("ix_api_token_hashed_token", "hashed_token"),
+        # hashed_token already enforces unique=True (api_token_hashed_token_key), so no duplicate B-tree index
         db.Index("ix_api_token_user_id", "user_id"),
         db.Index("ix_api_token_expires_at", "expires_at"),
     )
@@ -338,10 +346,10 @@ ATTENDANCE_STATUS_SQL = ", ".join(f"'{status.value}'" for status in AttendanceSt
 class AttendanceRecord(db.Model):
     __tablename__ = "attendance_record"
     __table_args__ = (
+        # uq_attendance_student_date creates a unique B-tree index on (student_id, date)
         db.UniqueConstraint("student_id", "date", name="uq_attendance_student_date"),
         db.CheckConstraint(f"status in ({ATTENDANCE_STATUS_SQL})", name="ck_attendance_status_valid"),
         db.Index("ix_attendance_class_date", "class_group_id", "date"),
-        db.Index("ix_attendance_student_date", "student_id", "date"),
         db.Index("ix_attendance_student_status", "student_id", "status"),
     )
 
@@ -363,4 +371,14 @@ class AttendanceRecord(db.Model):
     od = db.relationship("OD", foreign_keys=[od_id])
 
 
+class WorkerLease(db.Model):
+    __tablename__ = "worker_lease"
+    __table_args__ = (
+        db.Index("ix_worker_lease_expires_at", "expires_at"),
+    )
+
+    lease_name = db.Column(db.String(64), primary_key=True)
+    owner_id = db.Column(db.String(128), nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    updated_at = db.Column(db.DateTime, default=utcnow, nullable=False)
 

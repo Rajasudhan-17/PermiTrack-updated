@@ -7,6 +7,7 @@ from sqlalchemy import func, or_
 
 from ..services.auth_security import (
     clear_failed_logins,
+    find_user_for_login,
     login_allowed,
     register_failed_login,
     otp_allowed,
@@ -39,14 +40,7 @@ def login():
             flash(f"Too many failed sign-in attempts. Try again after {locked_until_display}.", "danger")
             return redirect(url_for("auth.login"))
 
-        user = User.query.filter(
-            or_(
-                User.username == username,
-                func.lower(User.username) == username.lower(),
-                func.lower(User.email) == username.lower(),
-                func.lower(User.register_number) == username.lower(),
-            )
-        ).first()
+        user = find_user_for_login(username)
         if user and user.check_password(password):
             clear_failed_logins(username, client_ip)
             session.pop("active_role", None)

@@ -5,22 +5,37 @@ from functools import wraps
 
 from flask import Blueprint, jsonify, request
 from flask_login import current_user, logout_user
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.orm import joinedload
 
 from ..extensions import db
-from ..models import APIToken, AttendanceRecord, AttendanceStatus, Leave, OD, OTPToken, RequestStatus, Role, User, utcnow
-from ..services.auth_security import clear_failed_logins, login_allowed, register_failed_login
-from ..services.workflows import pending_counts_for_user
-from ..services.risk_scoring import calculate_leave_risk, calculate_od_risk
-from ..services.redis_client import (
-    cache_token_user_id,
-    get_cached_token_user_id,
-    invalidate_token_cache,
-    cache_json,
-    get_cached_json,
-    invalidate_cache_pattern,
-    invalidate_workflow_caches,
+from ..models import (
+    APIToken,
+    AttendanceRecord,
+    AttendanceStatus,
+    AuditLog,
+    ClassGroup,
+    Department,
+    Leave,
+    OD,
+    OTPToken,
+    RequestStatus,
+    Role,
+    User,
+    utcnow,
 )
+from ..services.attendance import (
+    get_bulk_student_attendance_summaries,
+    get_student_attendance_summary,
+)
+from ..services.auth_security import (
+    clear_failed_logins,
+    find_user_for_login,
+    login_allowed,
+    register_failed_login,
+)
+from ..services.workflows import pending_counts_for_user
+from ..services.risk_scoring import build_risk_context, calculate_leave_risk, calculate_od_risk
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
@@ -31,35 +46,36 @@ def hash_token(token_str):
     return hashlib.sha256(token_str.encode("utf-8")).hexdigest()
 
 
+def _resolve_user_from_token(token):
+    """Resolve an active, unblocked user from a raw API token directly in PostgreSQL/SQL."""
+    if not token:
+        return None
+
+    hashed = hash_token(token)
+    api_token = (
+        APIToken.query.options(joinedload(APIToken.user))
+        .filter_by(hashed_token=hashed)
+        .first()
+    )
+    if api_token:
+        if not api_token.is_revoked and api_token.expires_at and api_token.expires_at >= utcnow():
+            user = api_token.user
+            if user and not getattr(user, "is_blocked", False):
+                return user
+        return None
+
+    u = User.query.filter((User.api_token == hashed) | (User.api_token == token)).first()
+    if u and (not u.token_expires_at or u.token_expires_at >= utcnow()) and not getattr(u, "is_blocked", False):
+        return u
+    return None
+
+
 def token_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
         raw_token = request.headers.get("X-API-Token") or request.args.get("token")
         token = raw_token.strip() if raw_token and raw_token not in ("null", "undefined") else None
-        user = None
-
-        if token:
-            hashed = hash_token(token)
-            cached_user_id = get_cached_token_user_id(hashed)
-            if cached_user_id:
-                user = db.session.get(User, cached_user_id)
-                if user and (getattr(user, "is_blocked", False) or not user.is_authenticated):
-                    user = None
-
-            if not user:
-                api_token = APIToken.query.filter_by(hashed_token=hashed).first()
-                if api_token:
-                    if not api_token.is_revoked and api_token.expires_at and api_token.expires_at >= utcnow():
-                        user = api_token.user
-                        if user and not getattr(user, "is_blocked", False):
-                            remaining_ttl = int((api_token.expires_at - utcnow()).total_seconds())
-                            cache_token_user_id(hashed, user.id, ttl_seconds=min(remaining_ttl, 900))
-                else:
-                    u = User.query.filter((User.api_token == hashed) | (User.api_token == token)).first()
-                    if u and (not u.token_expires_at or u.token_expires_at >= utcnow()):
-                        user = u
-                        if user and not getattr(user, "is_blocked", False):
-                            cache_token_user_id(hashed, user.id, ttl_seconds=900)
+        user = _resolve_user_from_token(token)
 
         if not user and getattr(current_user, "is_authenticated", False):
             user = current_user
@@ -87,14 +103,7 @@ def api_login():
         locked_until_display = locked_until.strftime("%Y-%m-%d %H:%M:%S") if locked_until else "later"
         return jsonify({"message": f"Too many failed sign-in attempts. Try again after {locked_until_display}."}), 429
 
-    user = User.query.filter(
-        or_(
-            User.username == username,
-            func.lower(User.username) == username.lower(),
-            func.lower(User.email) == username.lower(),
-            func.lower(User.register_number) == username.lower(),
-        )
-    ).first()
+    user = find_user_for_login(username)
     if user and user.check_password(password):
         # Clear rate limiting attempts on successful login
         clear_failed_logins(username, client_ip)
@@ -117,9 +126,6 @@ def api_login():
         user.api_token = hashed_token
         user.token_expires_at = expires_at
         db.session.commit()
-
-        # Pre-warm Redis cache with 15-minute TTL
-        cache_token_user_id(hashed_token, user.id, ttl_seconds=900)
 
         return jsonify(
             {
@@ -144,7 +150,6 @@ def api_logout():
     token = request.headers.get("X-API-Token")
     if token:
         hashed = hash_token(token)
-        invalidate_token_cache(hashed)
         api_token = APIToken.query.filter_by(hashed_token=hashed).first()
         if api_token:
             api_token.is_revoked = True
@@ -307,39 +312,55 @@ def api_switch_role(current_user):
 @bp.route("/dashboard", methods=["GET"])
 @token_required
 def api_dashboard(current_user):
-    cache_key = f"dashboard:{current_user.id}:{current_user.role}"
-    cached_metrics = get_cached_json(cache_key)
-    if cached_metrics is not None:
-        res = jsonify(cached_metrics)
-        res.headers["Cache-Control"] = "private, max-age=10"
-        return res
-
     if current_user.role == Role.ADMIN.value:
+        admin_user_count, admin_leave_count, admin_od_count = (
+            int(v or 0)
+            for v in db.session.query(
+                db.session.query(func.count(User.id)).scalar_subquery(),
+                db.session.query(func.count(Leave.id)).scalar_subquery(),
+                db.session.query(func.count(OD.id)).scalar_subquery(),
+            ).one()
+        )
         metrics = {
             "role": current_user.role,
-            "admin_user_count": User.query.count(),
-            "admin_leave_count": Leave.query.count(),
-            "admin_od_count": OD.query.count(),
+            "admin_user_count": admin_user_count,
+            "admin_leave_count": admin_leave_count,
+            "admin_od_count": admin_od_count,
         }
     else:
         pending_leave, pending_od = pending_counts_for_user(current_user)
-        att_ods_count = AttendanceRecord.query.filter(
-            AttendanceRecord.student_id == current_user.id,
-            AttendanceRecord.status == AttendanceStatus.OD.value,
-            AttendanceRecord.od_id.is_(None),
-        ).count() if current_user.role == Role.STUDENT.value else 0
+        leave_cnt_subq = (
+            db.session.query(func.count(Leave.id))
+            .filter(Leave.requested_by == current_user.id)
+            .scalar_subquery()
+        )
+        od_cnt_subq = (
+            db.session.query(func.count(OD.id))
+            .filter(OD.requested_by == current_user.id)
+            .scalar_subquery()
+        )
+        applied_leaves_count, base_ods_count = (
+            int(v or 0)
+            for v in db.session.query(leave_cnt_subq, od_cnt_subq).one()
+        )
+
+        att_summary = None
+        att_ods_count = 0
+        if current_user.role == Role.STUDENT.value:
+            att_summaries, direct_od_counts = get_bulk_student_attendance_summaries(
+                [current_user.id], include_direct_od_counts=True
+            )
+            att_summary = att_summaries[current_user.id]
+            att_ods_count = direct_od_counts.get(current_user.id, 0)
 
         metrics = {
             "role": current_user.role,
             "pending_leave_reviews": pending_leave,
             "pending_od_reviews": pending_od,
-            "applied_leaves_count": Leave.query.filter_by(requested_by=current_user.id).count(),
-            "applied_ods_count": OD.query.filter_by(requested_by=current_user.id).count() + att_ods_count,
+            "applied_leaves_count": applied_leaves_count,
+            "applied_ods_count": base_ods_count + att_ods_count,
         }
-        if current_user.role == Role.STUDENT.value:
-            from ..services.attendance import get_student_attendance_summary
-
-            att_summary = get_student_attendance_summary(current_user.id)
+        if att_summary is not None:
             metrics["attendance"] = {
                 "present_days": att_summary["present"],
                 "absent_days": att_summary["absent"],
@@ -349,7 +370,6 @@ def api_dashboard(current_user):
                 "percentage": att_summary["percentage"],
                 "min_required_percentage": 80,
             }
-    cache_json(cache_key, metrics, ttl_seconds=45)
     res = jsonify(metrics)
     res.headers["Cache-Control"] = "private, max-age=10"
     return res
@@ -358,13 +378,6 @@ def api_dashboard(current_user):
 @bp.route("/leaves", methods=["GET"])
 @token_required
 def api_leaves(current_user):
-    cache_key = f"leaves:{current_user.id}"
-    cached_leaves = get_cached_json(cache_key)
-    if cached_leaves is not None:
-        res = jsonify(cached_leaves)
-        res.headers["Cache-Control"] = "private, max-age=10"
-        return res
-
     leaves = Leave.query.filter_by(requested_by=current_user.id).order_by(Leave.applied_on.desc()).all()
     result = []
     for l in leaves:
@@ -382,7 +395,6 @@ def api_leaves(current_user):
                 "proof_url": f"/api/v1/leaves/{l.id}/proof" if l.proof_filename else None,
             }
         )
-    cache_json(cache_key, result, ttl_seconds=60)
     res = jsonify(result)
     res.headers["Cache-Control"] = "private, max-age=10"
     return res
@@ -391,13 +403,6 @@ def api_leaves(current_user):
 @bp.route("/ods", methods=["GET"])
 @token_required
 def api_ods(current_user):
-    cache_key = f"ods:{current_user.id}"
-    cached_ods = get_cached_json(cache_key)
-    if cached_ods is not None:
-        res = jsonify(cached_ods)
-        res.headers["Cache-Control"] = "private, max-age=10"
-        return res
-
     ods = OD.query.filter_by(requested_by=current_user.id).order_by(OD.applied_on.desc()).all()
     result = []
     seen_dates = set()
@@ -438,7 +443,6 @@ def api_ods(current_user):
                 }
             )
 
-    cache_json(cache_key, result, ttl_seconds=60)
     res = jsonify(result)
     res.headers["Cache-Control"] = "private, max-age=10"
     return res
@@ -450,68 +454,91 @@ def api_students(current_user):
     if current_user.role not in (Role.FACULTY.value, Role.MENTOR.value, Role.HOD.value, Role.ADMIN.value):
         return jsonify({"message": "You are not authorized to view the students list."}), 403
 
-    cache_key = f"students_list:{current_user.id}:{current_user.role}"
-    cached_students = get_cached_json(cache_key)
-    if cached_students is not None:
-        res = jsonify(cached_students)
-        res.headers["Cache-Control"] = "private, max-age=10"
-        return res
-
-    from ..services.attendance import get_student_attendance_summary
+    student_query_options = (joinedload(User.department), joinedload(User.class_group))
+    student_order = (User.register_number.asc(), User.full_name.asc(), User.username.asc())
 
     if current_user.role == Role.HOD.value:
         students = (
-            User.query.filter_by(_role=Role.STUDENT.value, department_id=current_user.department_id)
-            .order_by(User.register_number.asc(), User.full_name.asc(), User.username.asc())
+            User.query.options(*student_query_options)
+            .filter_by(_role=Role.STUDENT.value, department_id=current_user.department_id)
+            .order_by(*student_order)
             .all()
         )
     elif current_user.role in (Role.FACULTY.value, Role.MENTOR.value):
-        from ..models import ClassGroup
-        classes = ClassGroup.query.filter_by(faculty_id=current_user.id).all()
-        class_ids = [cg.id for cg in classes]
+        class_subq = select(ClassGroup.id).where(ClassGroup.faculty_id == current_user.id)
         students = (
-            User.query.filter(
+            User.query.options(*student_query_options)
+            .filter(
                 User._role == Role.STUDENT.value,
                 (
                     (User.faculty_id == current_user.id)
                     | (User.mentor_id == current_user.id)
-                    | (User.class_group_id.in_(class_ids) if class_ids else False)
-                )
+                    | (User.class_group_id.in_(class_subq))
+                ),
             )
-            .order_by(User.register_number.asc(), User.full_name.asc(), User.username.asc())
+            .order_by(*student_order)
             .all()
         )
         if not students and current_user.department_id:
             students = (
-                User.query.filter_by(_role=Role.STUDENT.value, department_id=current_user.department_id)
-                .order_by(User.register_number.asc(), User.full_name.asc(), User.username.asc())
+                User.query.options(*student_query_options)
+                .filter_by(_role=Role.STUDENT.value, department_id=current_user.department_id)
+                .order_by(*student_order)
                 .all()
             )
         if not students:
             students = (
-                User.query.filter_by(_role=Role.STUDENT.value)
-                .order_by(User.register_number.asc(), User.full_name.asc(), User.username.asc())
+                User.query.options(*student_query_options)
+                .filter_by(_role=Role.STUDENT.value)
+                .order_by(*student_order)
                 .all()
             )
     else:  # ADMIN
         students = (
-            User.query.filter_by(_role=Role.STUDENT.value)
-            .order_by(User.register_number.asc(), User.full_name.asc(), User.username.asc())
+            User.query.options(*student_query_options)
+            .filter_by(_role=Role.STUDENT.value)
+            .order_by(*student_order)
             .all()
         )
 
+    student_ids = [s.id for s in students]
+    att_summaries, direct_od_counts = get_bulk_student_attendance_summaries(
+        student_ids, include_direct_od_counts=True
+    )
+
+    leaves_count_map = {}
+    ods_count_map = {}
+    if student_ids:
+        chunk_size = 500
+        for start in range(0, len(student_ids), chunk_size):
+            chunk = student_ids[start : start + chunk_size]
+            for req_by, cnt in (
+                db.session.query(Leave.requested_by, func.count(Leave.id))
+                .filter(Leave.requested_by.in_(chunk))
+                .group_by(Leave.requested_by)
+                .all()
+            ):
+                leaves_count_map[req_by] = int(cnt or 0)
+            for req_by, cnt in (
+                db.session.query(OD.requested_by, func.count(OD.id))
+                .filter(OD.requested_by.in_(chunk))
+                .group_by(OD.requested_by)
+                .all()
+            ):
+                ods_count_map[req_by] = int(cnt or 0)
+
     result = []
     for s in students:
-        att_summary = get_student_attendance_summary(s.id)
-        leaves_count = Leave.query.filter_by(requested_by=s.id).count()
-        ods_count = (
-            OD.query.filter_by(requested_by=s.id).count()
-            + AttendanceRecord.query.filter(
-                AttendanceRecord.student_id == s.id,
-                AttendanceRecord.status == AttendanceStatus.OD.value,
-                AttendanceRecord.od_id.is_(None),
-            ).count()
-        )
+        att_summary = att_summaries.get(s.id) or {
+            "total": 0,
+            "present": 0,
+            "absent": 0,
+            "leave": 0,
+            "od": 0,
+            "percentage": 100.0,
+        }
+        leaves_count = leaves_count_map.get(s.id, 0)
+        ods_count = ods_count_map.get(s.id, 0) + direct_od_counts.get(s.id, 0)
 
         class_label = (
             f"Year {s.class_group.year} {s.class_group.section}"
@@ -542,7 +569,6 @@ def api_students(current_user):
             }
         )
 
-    cache_json(cache_key, result, ttl_seconds=60)
     res = jsonify(result)
     res.headers["Cache-Control"] = "private, max-age=10"
     return res
@@ -554,11 +580,18 @@ def api_student_detail(current_user, student_id):
     if current_user.role not in (Role.FACULTY.value, Role.MENTOR.value, Role.HOD.value, Role.ADMIN.value):
         return jsonify({"message": "You are not authorized to view student details."}), 403
 
-    student = db.session.get(User, student_id)
+    student = (
+        User.query.options(
+            joinedload(User.mentor),
+            joinedload(User.faculty),
+            joinedload(User.department),
+            joinedload(User.class_group),
+        )
+        .filter(User.id == student_id)
+        .first()
+    )
     if not student or student.db_role != Role.STUDENT.value:
         return jsonify({"message": "Student not found."}), 404
-
-    from ..services.attendance import get_student_attendance_summary
 
     att_summary = get_student_attendance_summary(student.id)
 
@@ -662,64 +695,76 @@ def api_pending(current_user):
 
     if current_user.role == Role.EVENT_COORDINATOR.value:
         leaves = []
-        ods = OD.query.filter(
-            (OD.event_coordinator_id == current_user.id) | (OD.event_coordinator_id.is_(None)),
-            OD.status == RequestStatus.PENDING.value
-        ).all()
+        ods = (
+            OD.query.options(joinedload(OD.requester))
+            .filter(
+                (OD.event_coordinator_id == current_user.id) | (OD.event_coordinator_id.is_(None)),
+                OD.status == RequestStatus.PENDING.value,
+            )
+            .all()
+        )
     elif current_user.role == Role.MENTOR.value:
         leaves = (
-            Leave.query.join(User, User.id == Leave.requested_by)
+            Leave.query.options(joinedload(Leave.requester))
+            .join(User, User.id == Leave.requested_by)
             .filter(User.mentor_id == current_user.id, Leave.status == RequestStatus.PENDING.value)
             .all()
         )
         ods = (
-            OD.query.join(User, User.id == OD.requested_by)
+            OD.query.options(joinedload(OD.requester))
+            .join(User, User.id == OD.requested_by)
             .filter(
                 User.mentor_id == current_user.id,
-                OD.status.in_([RequestStatus.PENDING.value, RequestStatus.EVENT_COORDINATOR_APPROVED.value])
+                OD.status.in_([RequestStatus.PENDING.value, RequestStatus.EVENT_COORDINATOR_APPROVED.value]),
             )
             .all()
         )
     elif current_user.role == Role.FACULTY.value:
-        from ..models import ClassGroup
-        class_groups = ClassGroup.query.filter_by(faculty_id=current_user.id).all()
-        class_group_ids = [cg.id for cg in class_groups]
+        class_subq = select(ClassGroup.id).where(ClassGroup.faculty_id == current_user.id)
         leaves = (
-            Leave.query.join(User, User.id == Leave.requested_by)
+            Leave.query.options(joinedload(Leave.requester))
+            .join(User, User.id == Leave.requested_by)
             .filter(
-                (User.faculty_id == current_user.id) | (User.class_group_id.in_(class_group_ids)),
-                Leave.status == RequestStatus.MENTOR_APPROVED.value
+                (User.faculty_id == current_user.id) | (User.class_group_id.in_(class_subq)),
+                Leave.status == RequestStatus.MENTOR_APPROVED.value,
             )
             .all()
         )
         ods = (
-            OD.query.join(User, User.id == OD.requested_by)
+            OD.query.options(joinedload(OD.requester))
+            .join(User, User.id == OD.requested_by)
             .filter(
-                (OD.faculty_id == current_user.id) | (User.faculty_id == current_user.id) | (User.class_group_id.in_(class_group_ids)),
-                OD.status == RequestStatus.MENTOR_APPROVED.value
+                (OD.faculty_id == current_user.id) | (User.faculty_id == current_user.id) | (User.class_group_id.in_(class_subq)),
+                OD.status == RequestStatus.MENTOR_APPROVED.value,
             )
             .all()
         )
     elif current_user.role == Role.HOD.value:
-        from ..models import Department
-        depts = Department.query.filter_by(hod_id=current_user.id).all()
-        dept_ids = [d.id for d in depts]
+        dept_rows = db.session.query(Department.id).filter_by(hod_id=current_user.id).all()
+        dept_ids = [d[0] for d in dept_rows]
         if current_user.department_id and current_user.department_id not in dept_ids:
             dept_ids.append(current_user.department_id)
-        leaves = (
-            Leave.query.join(User, User.id == Leave.requested_by)
-            .filter(User.department_id.in_(dept_ids), Leave.status == RequestStatus.FACULTY_APPROVED.value)
-            .all()
-        )
-        ods = (
-            OD.query.join(User, User.id == OD.requested_by)
-            .filter(User.department_id.in_(dept_ids), OD.status == RequestStatus.FACULTY_APPROVED.value)
-            .all()
-        )
+        if dept_ids:
+            leaves = (
+                Leave.query.options(joinedload(Leave.requester))
+                .join(User, User.id == Leave.requested_by)
+                .filter(User.department_id.in_(dept_ids), Leave.status == RequestStatus.FACULTY_APPROVED.value)
+                .all()
+            )
+            ods = (
+                OD.query.options(joinedload(OD.requester))
+                .join(User, User.id == OD.requested_by)
+                .filter(User.department_id.in_(dept_ids), OD.status == RequestStatus.FACULTY_APPROVED.value)
+                .all()
+            )
+
+    risk_context = build_risk_context(
+        [l.requested_by for l in leaves] + [o.requested_by for o in ods]
+    )
 
     leave_data = []
     for l in leaves:
-        score, level, reasons = calculate_leave_risk(l)
+        score, level, reasons = calculate_leave_risk(l, risk_context=risk_context)
         leave_data.append({
             "id": l.id,
             "applicant_id": l.requested_by,
@@ -742,7 +787,7 @@ def api_pending(current_user):
 
     od_data = []
     for o in ods:
-        score, level, reasons = calculate_od_risk(o)
+        score, level, reasons = calculate_od_risk(o, risk_context=risk_context)
         od_data.append({
             "id": o.id,
             "applicant_id": o.requested_by,
@@ -995,37 +1040,47 @@ def api_review_leave(current_user, leave_id):
 @bp.route("/profile", methods=["GET"])
 @token_required
 def api_profile(current_user):
-    cache_key = f"profile:{current_user.id}:{current_user.role}"
-    cached = get_cached_json(cache_key)
-    if cached is not None:
-        return jsonify(cached)
+    # Eager load profile relationships in a single query to eliminate lazy-load round-trips
+    profile_stmt = (
+        select(User)
+        .options(
+            joinedload(User.mentor),
+            joinedload(User.faculty),
+            joinedload(User.department),
+            joinedload(User.class_group).joinedload(ClassGroup.faculty),
+            joinedload(User.assigned_classes),
+        )
+        .where(User.id == current_user.id)
+        .execution_options(populate_existing=True)
+    )
+    profile_user = db.session.execute(profile_stmt).unique().scalar_one_or_none() or current_user
 
     mentor_name = None
     try:
-        if getattr(current_user, "mentor", None):
-            mentor_name = current_user.mentor.full_name or current_user.mentor.username
+        if getattr(profile_user, "mentor", None):
+            mentor_name = profile_user.mentor.full_name or profile_user.mentor.username
     except Exception:
         mentor_name = None
 
     faculty_adv = None
     try:
-        if getattr(current_user, "faculty", None):
-            faculty_adv = current_user.faculty.full_name or current_user.faculty.username
-        elif getattr(current_user, "class_group", None) and getattr(current_user.class_group, "faculty", None):
-            faculty_adv = current_user.class_group.faculty.full_name or current_user.class_group.faculty.username
+        if getattr(profile_user, "faculty", None):
+            faculty_adv = profile_user.faculty.full_name or profile_user.faculty.username
+        elif getattr(profile_user, "class_group", None) and getattr(profile_user.class_group, "faculty", None):
+            faculty_adv = profile_user.class_group.faculty.full_name or profile_user.class_group.faculty.username
     except Exception:
         faculty_adv = None
 
     dept_name = None
     try:
-        if getattr(current_user, "department", None):
-            dept_name = current_user.department.name
+        if getattr(profile_user, "department", None):
+            dept_name = profile_user.department.name
     except Exception:
         dept_name = None
 
     dob_str = None
     try:
-        dob = getattr(current_user, "date_of_birth", None)
+        dob = getattr(profile_user, "date_of_birth", None)
         if dob:
             if hasattr(dob, "strftime"):
                 dob_str = dob.strftime("%Y-%m-%d")
@@ -1036,11 +1091,11 @@ def api_profile(current_user):
 
     class_group_name = None
     try:
-        if getattr(current_user, "class_group", None):
-            cg = current_user.class_group
+        if getattr(profile_user, "class_group", None):
+            cg = profile_user.class_group
             class_group_name = f"Year {cg.year} - Sec {cg.section}"
-        elif getattr(current_user, "assigned_classes", None):
-            ac = current_user.assigned_classes
+        elif getattr(profile_user, "assigned_classes", None):
+            ac = profile_user.assigned_classes
             class_group_name = f"Year {ac.year} - Sec {ac.section}"
     except Exception:
         class_group_name = None
@@ -1057,17 +1112,14 @@ def api_profile(current_user):
                 assigned_students_count = User.query.filter_by(_role=Role.STUDENT.value).count()
 
         elif role_normalized in ("faculty", "mentor"):
-            from ..models import ClassGroup
-            classes = ClassGroup.query.filter_by(faculty_id=current_user.id).all()
-            class_ids = [cg.id for cg in classes]
-
+            class_subq = select(ClassGroup.id).where(ClassGroup.faculty_id == current_user.id)
             count = User.query.filter(
                 User._role == Role.STUDENT.value,
                 (
                     (User.faculty_id == current_user.id)
                     | (User.mentor_id == current_user.id)
-                    | (User.class_group_id.in_(class_ids) if class_ids else False)
-                )
+                    | (User.class_group_id.in_(class_subq))
+                ),
             ).count()
 
             if count == 0 and current_user.department_id:
@@ -1083,17 +1135,41 @@ def api_profile(current_user):
     except Exception:
         assigned_students_count = 0
 
-    # Real counts for user's own requests
-    total_leaves = Leave.query.filter_by(requested_by=current_user.id).count()
-    approved_leaves = Leave.query.filter_by(requested_by=current_user.id, status=RequestStatus.APPROVED.value).count()
-    total_ods = OD.query.filter_by(requested_by=current_user.id).count()
-    approved_ods = OD.query.filter_by(requested_by=current_user.id, status=RequestStatus.APPROVED.value).count()
+    # Real counts for user's own requests computed in a single SQL query
+    leave_total_subq = (
+        db.session.query(func.count(Leave.id))
+        .filter(Leave.requested_by == current_user.id)
+        .scalar_subquery()
+    )
+    leave_approved_subq = (
+        db.session.query(func.count(Leave.id))
+        .filter(Leave.requested_by == current_user.id, Leave.status == RequestStatus.APPROVED.value)
+        .scalar_subquery()
+    )
+    od_total_subq = (
+        db.session.query(func.count(OD.id))
+        .filter(OD.requested_by == current_user.id)
+        .scalar_subquery()
+    )
+    od_approved_subq = (
+        db.session.query(func.count(OD.id))
+        .filter(OD.requested_by == current_user.id, OD.status == RequestStatus.APPROVED.value)
+        .scalar_subquery()
+    )
+    total_leaves, approved_leaves, total_ods, approved_ods = (
+        int(v or 0)
+        for v in db.session.query(
+            leave_total_subq,
+            leave_approved_subq,
+            od_total_subq,
+            od_approved_subq,
+        ).one()
+    )
 
     # Attendance summary
     att_summary = {"percentage": 100, "total_days": 0, "present_days": 0, "absent_days": 0, "od_days": 0, "leave_days": 0}
     if role_normalized == "student":
         try:
-            from ..services.attendance import get_student_attendance_summary
             att_summary = get_student_attendance_summary(current_user.id)
         except Exception:
             pass
@@ -1108,17 +1184,17 @@ def api_profile(current_user):
             pending_queue_count = 0
 
     payload = {
-        "id": current_user.id,
-        "username": current_user.username or "",
-        "full_name": current_user.full_name or current_user.username or "User Account",
-        "email": current_user.email or "",
+        "id": profile_user.id,
+        "username": profile_user.username or "",
+        "full_name": profile_user.full_name or profile_user.username or "User Account",
+        "email": profile_user.email or "",
         "role": getattr(current_user, "role", "student"),
-        "db_role": getattr(current_user, "db_role", "student"),
+        "db_role": getattr(profile_user, "db_role", "student"),
         "department": dept_name or "General Department",
         "mentor_name": mentor_name or "Not assigned",
         "faculty_advisor": faculty_adv or "Not assigned",
-        "roll_number": getattr(current_user, "register_number", None) or current_user.username or "N/A",
-        "father_name": getattr(current_user, "father_name", None) or "Not specified",
+        "roll_number": getattr(profile_user, "register_number", None) or profile_user.username or "N/A",
+        "father_name": getattr(profile_user, "father_name", None) or "Not specified",
         "date_of_birth": dob_str or "Not specified",
         "class_group_name": class_group_name or "N/A",
         "assigned_students_count": assigned_students_count,
@@ -1129,7 +1205,6 @@ def api_profile(current_user):
         "attendance": att_summary,
         "pending_queue_count": pending_queue_count,
     }
-    cache_json(cache_key, payload, ttl_seconds=300)
     return jsonify(payload)
 
 
@@ -1168,13 +1243,26 @@ def api_attendance(current_user):
     if current_user.role not in (Role.FACULTY.value, Role.HOD.value):
         return jsonify({"message": "Forbidden: Attendance functionality is restricted to Class Faculty and HODs"}), 403
 
-    from ..models import ClassGroup
     if current_user.role == Role.HOD.value:
-        class_groups = ClassGroup.query.filter_by(department_id=current_user.department_id).order_by(ClassGroup.year.asc(), ClassGroup.section.asc()).all()
+        class_groups = (
+            ClassGroup.query.options(joinedload(ClassGroup.department))
+            .filter_by(department_id=current_user.department_id)
+            .order_by(ClassGroup.year.asc(), ClassGroup.section.asc())
+            .all()
+        )
     else:
-        class_groups = ClassGroup.query.filter_by(faculty_id=current_user.id).order_by(ClassGroup.year.asc(), ClassGroup.section.asc()).all()
+        class_groups = (
+            ClassGroup.query.options(joinedload(ClassGroup.department))
+            .filter_by(faculty_id=current_user.id)
+            .order_by(ClassGroup.year.asc(), ClassGroup.section.asc())
+            .all()
+        )
         if not class_groups and current_user.class_group_id:
-            cg = db.session.get(ClassGroup, current_user.class_group_id)
+            cg = (
+                ClassGroup.query.options(joinedload(ClassGroup.department))
+                .filter_by(id=current_user.class_group_id)
+                .first()
+            )
             if cg:
                 class_groups = [cg]
 
@@ -1298,39 +1386,61 @@ def admin_token_required(f):
         token = request.headers.get("X-API-Token")
         if not token:
             return jsonify({"message": "Token is missing"}), 401
-        hashed = hash_token(token)
-        api_token = APIToken.query.filter_by(hashed_token=hashed, is_revoked=False).first()
-        if not api_token or not api_token.expires_at or api_token.expires_at < utcnow():
+        user = _resolve_user_from_token(token.strip())
+        if not user:
             return jsonify({"message": "Token is invalid or expired"}), 401
-        if api_token.user.role != Role.ADMIN.value:
+        if user.role != Role.ADMIN.value:
             return jsonify({"message": "Forbidden: Admin privileges required"}), 403
-        return f(api_token.user, *args, **kwargs)
+        return f(user, *args, **kwargs)
     return decorated
 
 
 @bp.route("/admin/stats", methods=["GET"])
 @admin_token_required
 def api_admin_stats(current_user):
-    from ..models import ClassGroup, Department, Leave, OD, Role, User
-    return jsonify({
-        "total_users": User.query.count(),
-        "total_students": User.query.filter_by(role=Role.STUDENT.value).count(),
-        "total_faculty": User.query.filter_by(role=Role.FACULTY.value).count(),
-        "total_departments": Department.query.count(),
-        "total_classes": ClassGroup.query.count(),
-        "total_leaves": Leave.query.count(),
-        "total_ods": OD.query.count(),
-    })
+    (
+        total_users,
+        total_students,
+        total_faculty,
+        total_departments,
+        total_classes,
+        total_leaves,
+        total_ods,
+    ) = (
+        int(v or 0)
+        for v in db.session.query(
+            func.count(User.id),
+            func.coalesce(func.sum(case((User._role == Role.STUDENT.value, 1), else_=0)), 0),
+            func.coalesce(func.sum(case((User._role == Role.FACULTY.value, 1), else_=0)), 0),
+            db.session.query(func.count(Department.id)).scalar_subquery(),
+            db.session.query(func.count(ClassGroup.id)).scalar_subquery(),
+            db.session.query(func.count(Leave.id)).scalar_subquery(),
+            db.session.query(func.count(OD.id)).scalar_subquery(),
+        ).one()
+    )
+    payload = {
+        "total_users": total_users,
+        "total_students": total_students,
+        "total_faculty": total_faculty,
+        "total_departments": total_departments,
+        "total_classes": total_classes,
+        "total_leaves": total_leaves,
+        "total_ods": total_ods,
+    }
+    return jsonify(payload)
 
 
 @bp.route("/admin/users", methods=["GET"])
 @admin_token_required
 def api_admin_get_users(current_user):
-    from ..models import ClassGroup, Department, User
     role_filter = request.args.get("role", "").strip()
     dept_id = request.args.get("department_id", type=int)
 
-    query = User.query
+    query = User.query.options(
+        joinedload(User.department),
+        joinedload(User.class_group).joinedload(ClassGroup.department),
+        joinedload(User.mentor),
+    )
     if role_filter:
         query = query.filter(User.role == role_filter)
     if dept_id:
@@ -1432,14 +1542,12 @@ def api_admin_create_user(current_user):
             cg.faculty_id = new_user.id
 
     db.session.commit()
-    invalidate_cache_pattern("admin:departments*", "admin:classes*", "students_list:*")
     return jsonify({"message": f"{role.capitalize()} user created successfully", "user_id": new_user.id}), 201
 
 
 @bp.route("/admin/users/<int:user_id>", methods=["DELETE"])
 @admin_token_required
 def api_admin_delete_user(current_user, user_id):
-    from ..models import ClassGroup, Department, Role, User
     from .admin import _delete_user_related_records
 
     user = db.session.get(User, user_id)
@@ -1459,15 +1567,12 @@ def api_admin_delete_user(current_user, user_id):
 
     db.session.delete(user)
     db.session.commit()
-    invalidate_cache_pattern("admin:departments*", "admin:classes*", "students_list:*", "dashboard:*", "profile:*")
     return jsonify({"message": f"Deleted user '{user.full_name or user.username}' ({leave_count} leaves, {od_count} ODs removed)"})
 
 
 @bp.route("/admin/departments", methods=["GET", "POST"])
 @admin_token_required
 def api_admin_departments(current_user):
-    from ..models import Department, Role, User
-
     if request.method == "POST":
         data = request.get_json() or {}
         name = data.get("name", "").strip()
@@ -1480,14 +1585,20 @@ def api_admin_departments(current_user):
         dept = Department(name=name)
         db.session.add(dept)
         db.session.commit()
-        invalidate_cache_pattern("admin:departments*")
         return jsonify({"message": "Department created successfully", "department_id": dept.id}), 201
 
-    cached = get_cached_json("admin:departments")
-    if cached is not None:
-        return jsonify(cached)
-
-    departments = Department.query.order_by(Department.name.asc()).all()
+    departments = Department.query.options(joinedload(Department.hod)).order_by(Department.name.asc()).all()
+    class_counts = dict(
+        db.session.query(ClassGroup.department_id, func.count(ClassGroup.id))
+        .group_by(ClassGroup.department_id)
+        .all()
+    )
+    student_counts = dict(
+        db.session.query(User.department_id, func.count(User.id))
+        .filter(User._role == Role.STUDENT.value, User.department_id.isnot(None))
+        .group_by(User.department_id)
+        .all()
+    )
     result = []
     for d in departments:
         hod_name = d.hod.full_name or d.hod.username if d.hod else "Unassigned"
@@ -1496,18 +1607,15 @@ def api_admin_departments(current_user):
             "name": d.name,
             "hod_id": d.hod_id,
             "hod_name": hod_name,
-            "class_count": len(d.classes),
-            "student_count": User.query.filter_by(department_id=d.id, role=Role.STUDENT.value).count(),
+            "class_count": int(class_counts.get(d.id, 0)),
+            "student_count": int(student_counts.get(d.id, 0)),
         })
-    cache_json("admin:departments", result, ttl_seconds=300)
     return jsonify(result)
 
 
 @bp.route("/admin/classes", methods=["GET", "POST"])
 @admin_token_required
 def api_admin_classes(current_user):
-    from ..models import ClassGroup, Department, Role, User
-
     if request.method == "POST":
         data = request.get_json() or {}
         dept_id = data.get("department_id")
@@ -1523,14 +1631,22 @@ def api_admin_classes(current_user):
         cg = ClassGroup(department_id=dept_id, year=year, section=section)
         db.session.add(cg)
         db.session.commit()
-        invalidate_cache_pattern("admin:classes*")
         return jsonify({"message": "Class group created successfully", "class_id": cg.id}), 201
 
-    cached = get_cached_json("admin:classes")
-    if cached is not None:
-        return jsonify(cached)
-
-    classes = ClassGroup.query.order_by(ClassGroup.department_id, ClassGroup.year, ClassGroup.section).all()
+    classes = (
+        ClassGroup.query.options(
+            joinedload(ClassGroup.department),
+            joinedload(ClassGroup.faculty),
+        )
+        .order_by(ClassGroup.department_id, ClassGroup.year, ClassGroup.section)
+        .all()
+    )
+    student_counts = dict(
+        db.session.query(User.class_group_id, func.count(User.id))
+        .filter(User._role == Role.STUDENT.value, User.class_group_id.isnot(None))
+        .group_by(User.class_group_id)
+        .all()
+    )
     result = []
     for c in classes:
         dept_name = c.department.name if c.department else "N/A"
@@ -1543,17 +1659,14 @@ def api_admin_classes(current_user):
             "section": c.section,
             "faculty_id": c.faculty_id,
             "faculty_name": faculty_name,
-            "student_count": User.query.filter_by(class_group_id=c.id, role=Role.STUDENT.value).count(),
+            "student_count": int(student_counts.get(c.id, 0)),
         })
-    cache_json("admin:classes", result, ttl_seconds=300)
     return jsonify(result)
 
 
 @bp.route("/admin/assign-hod", methods=["POST"])
 @admin_token_required
 def api_admin_assign_hod(current_user):
-    from ..models import Department, Role, User
-
     data = request.get_json() or {}
     dept_id = data.get("department_id")
     hod_id = data.get("hod_user_id")
@@ -1567,15 +1680,12 @@ def api_admin_assign_hod(current_user):
     dept.hod_id = hod_user.id
     hod_user.department_id = dept.id
     db.session.commit()
-    invalidate_cache_pattern("admin:departments*", "profile:*")
     return jsonify({"message": f"Assigned HOD {hod_user.full_name or hod_user.username} to {dept.name}"})
 
 
 @bp.route("/admin/assign-faculty", methods=["POST"])
 @admin_token_required
 def api_admin_assign_faculty(current_user):
-    from ..models import ClassGroup, Role, User
-
     data = request.get_json() or {}
     class_id = data.get("class_group_id")
     faculty_id = data.get("faculty_id")
@@ -1589,15 +1699,12 @@ def api_admin_assign_faculty(current_user):
     cg.faculty_id = fac_user.id
     fac_user.department_id = cg.department_id
     db.session.commit()
-    invalidate_cache_pattern("admin:classes*", "students_list:*", "profile:*")
     return jsonify({"message": f"Assigned Faculty {fac_user.full_name or fac_user.username} to Y{cg.year}{cg.section}"})
 
 
 @bp.route("/admin/assign-mentor", methods=["POST"])
 @admin_token_required
 def api_admin_assign_mentor(current_user):
-    from ..models import Role, User
-
     data = request.get_json() or {}
     student_ids = data.get("student_ids", [])
     mentor_id = data.get("mentor_id")
@@ -1609,23 +1716,22 @@ def api_admin_assign_mentor(current_user):
     if not mentor or mentor.db_role not in (Role.MENTOR.value, Role.FACULTY.value):
         return jsonify({"message": "Invalid Mentor selected"}), 400
 
-    updated = 0
-    for sid in student_ids:
-        st = db.session.get(User, sid)
-        if st and st.role == Role.STUDENT.value:
-            st.mentor_id = mentor.id
-            updated += 1
+    target_students = User.query.filter(
+        User.id.in_(student_ids),
+        User._role == Role.STUDENT.value,
+    ).all()
+    for st in target_students:
+        st.mentor_id = mentor.id
+    updated = len(target_students)
 
     db.session.commit()
-    invalidate_cache_pattern("students_list:*", "profile:*")
     return jsonify({"message": f"Assigned Mentor {mentor.full_name or mentor.username} to {updated} student(s)"})
 
 
 @bp.route("/admin/all-leaves", methods=["GET"])
 @admin_token_required
 def api_admin_all_leaves(current_user):
-    from ..models import Leave
-    leaves = Leave.query.order_by(Leave.applied_on.desc()).all()
+    leaves = Leave.query.options(joinedload(Leave.requester)).order_by(Leave.applied_on.desc()).all()
     result = []
     for l in leaves:
         result.append({
@@ -1644,7 +1750,6 @@ def api_admin_all_leaves(current_user):
 @bp.route("/admin/clear-all-leaves", methods=["POST"])
 @admin_token_required
 def api_admin_clear_all_leaves(current_user):
-    from ..models import Leave
     from .admin import _delete_leave_records
     leaves = Leave.query.all()
     deleted_count = _delete_leave_records(leaves, restore_balance=True)
@@ -1655,8 +1760,7 @@ def api_admin_clear_all_leaves(current_user):
 @bp.route("/admin/all-ods", methods=["GET"])
 @admin_token_required
 def api_admin_all_ods(current_user):
-    from ..models import OD
-    ods = OD.query.order_by(OD.applied_on.desc()).all()
+    ods = OD.query.options(joinedload(OD.requester)).order_by(OD.applied_on.desc()).all()
     result = []
     for o in ods:
         result.append({
@@ -1670,11 +1774,9 @@ def api_admin_all_ods(current_user):
     return jsonify(result)
 
 
-
 @bp.route("/admin/clear-all-ods", methods=["POST"])
 @admin_token_required
 def api_admin_clear_all_ods(current_user):
-    from ..models import OD
     from .admin import _delete_od_records
     ods = OD.query.all()
     deleted_count = _delete_od_records(ods)
@@ -1685,7 +1787,6 @@ def api_admin_clear_all_ods(current_user):
 @bp.route("/admin/users/<int:user_id>/toggle-block", methods=["POST"])
 @admin_token_required
 def api_admin_toggle_block_user(current_user, user_id):
-    from ..models import User
     user = db.session.get(User, user_id)
     if not user:
         return jsonify({"message": "User not found"}), 404
@@ -1701,7 +1802,6 @@ def api_admin_toggle_block_user(current_user, user_id):
 @bp.route("/admin/leaves/<int:leave_id>/review", methods=["POST"])
 @admin_token_required
 def api_admin_review_leave(current_user, leave_id):
-    from ..models import Leave, RequestStatus
     leave = db.session.get(Leave, leave_id)
     if not leave:
         return jsonify({"message": "Leave request not found"}), 404
@@ -1728,7 +1828,6 @@ def api_admin_review_leave(current_user, leave_id):
 @bp.route("/admin/ods/<int:od_id>/review", methods=["POST"])
 @admin_token_required
 def api_admin_review_od(current_user, od_id):
-    from ..models import OD, RequestStatus
     od = db.session.get(OD, od_id)
     if not od:
         return jsonify({"message": "OD request not found"}), 404
@@ -1755,8 +1854,7 @@ def api_admin_review_od(current_user, od_id):
 @bp.route("/admin/audit-logs", methods=["GET"])
 @admin_token_required
 def api_admin_audit_logs(current_user):
-    from ..models import AuditLog
-    logs = AuditLog.query.order_by(AuditLog.timestamp.desc()).limit(100).all()
+    logs = AuditLog.query.options(joinedload(AuditLog.actor)).order_by(AuditLog.timestamp.desc()).limit(100).all()
     result = []
     for log in logs:
         actor_name = log.actor.full_name or log.actor.username if log.actor else "System"
@@ -1824,49 +1922,101 @@ def api_notifications(current_user):
         pending_ods = []
 
         if current_user.role == Role.EVENT_COORDINATOR.value:
-            pending_ods = OD.query.filter(
-                (OD.event_coordinator_id == current_user.id) | (OD.event_coordinator_id.is_(None)),
-                OD.status == RequestStatus.PENDING.value
-            ).order_by(OD.applied_on.desc()).limit(10).all()
+            pending_ods = (
+                OD.query.options(joinedload(OD.requester))
+                .filter(
+                    (OD.event_coordinator_id == current_user.id) | (OD.event_coordinator_id.is_(None)),
+                    OD.status == RequestStatus.PENDING.value,
+                )
+                .order_by(OD.applied_on.desc())
+                .limit(10)
+                .all()
+            )
         elif current_user.role == Role.MENTOR.value:
-            pending_leaves = Leave.query.join(User, User.id == Leave.requested_by).filter(
-                User.mentor_id == current_user.id, Leave.status == RequestStatus.PENDING.value
-            ).order_by(Leave.applied_on.desc()).limit(10).all()
+            pending_leaves = (
+                Leave.query.options(joinedload(Leave.requester))
+                .join(User, User.id == Leave.requested_by)
+                .filter(User.mentor_id == current_user.id, Leave.status == RequestStatus.PENDING.value)
+                .order_by(Leave.applied_on.desc())
+                .limit(10)
+                .all()
+            )
 
-            pending_ods = OD.query.join(User, User.id == OD.requested_by).filter(
-                User.mentor_id == current_user.id,
-                OD.status.in_([RequestStatus.PENDING.value, RequestStatus.EVENT_COORDINATOR_APPROVED.value])
-            ).order_by(OD.applied_on.desc()).limit(10).all()
+            pending_ods = (
+                OD.query.options(joinedload(OD.requester))
+                .join(User, User.id == OD.requested_by)
+                .filter(
+                    User.mentor_id == current_user.id,
+                    OD.status.in_([RequestStatus.PENDING.value, RequestStatus.EVENT_COORDINATOR_APPROVED.value]),
+                )
+                .order_by(OD.applied_on.desc())
+                .limit(10)
+                .all()
+            )
         elif current_user.role == Role.FACULTY.value:
-            from ..models import ClassGroup
-            classes = ClassGroup.query.filter_by(faculty_id=current_user.id).all()
-            class_ids = [cg.id for cg in classes]
-            pending_leaves = Leave.query.join(User, User.id == Leave.requested_by).filter(
-                (User.faculty_id == current_user.id) | (User.class_group_id.in_(class_ids) if class_ids else False),
-                Leave.status == RequestStatus.MENTOR_APPROVED.value
-            ).order_by(Leave.applied_on.desc()).limit(10).all()
+            class_subq = select(ClassGroup.id).where(ClassGroup.faculty_id == current_user.id)
+            pending_leaves = (
+                Leave.query.options(joinedload(Leave.requester))
+                .join(User, User.id == Leave.requested_by)
+                .filter(
+                    (User.faculty_id == current_user.id) | (User.class_group_id.in_(class_subq)),
+                    Leave.status == RequestStatus.MENTOR_APPROVED.value,
+                )
+                .order_by(Leave.applied_on.desc())
+                .limit(10)
+                .all()
+            )
 
-            pending_ods = OD.query.join(User, User.id == OD.requested_by).filter(
-                (OD.faculty_id == current_user.id) | (User.faculty_id == current_user.id) | (User.class_group_id.in_(class_ids) if class_ids else False),
-                OD.status == RequestStatus.MENTOR_APPROVED.value
-            ).order_by(OD.applied_on.desc()).limit(10).all()
+            pending_ods = (
+                OD.query.options(joinedload(OD.requester))
+                .join(User, User.id == OD.requested_by)
+                .filter(
+                    (OD.faculty_id == current_user.id) | (User.faculty_id == current_user.id) | (User.class_group_id.in_(class_subq)),
+                    OD.status == RequestStatus.MENTOR_APPROVED.value,
+                )
+                .order_by(OD.applied_on.desc())
+                .limit(10)
+                .all()
+            )
         elif current_user.role == Role.HOD.value:
-            from ..models import Department
-            depts = Department.query.filter_by(hod_id=current_user.id).all()
-            dept_ids = [d.id for d in depts]
+            dept_rows = db.session.query(Department.id).filter_by(hod_id=current_user.id).all()
+            dept_ids = [d[0] for d in dept_rows]
             if current_user.department_id and current_user.department_id not in dept_ids:
                 dept_ids.append(current_user.department_id)
 
-            pending_leaves = Leave.query.join(User, User.id == Leave.requested_by).filter(
-                User.department_id.in_(dept_ids), Leave.status == RequestStatus.FACULTY_APPROVED.value
-            ).order_by(Leave.applied_on.desc()).limit(10).all()
+            if dept_ids:
+                pending_leaves = (
+                    Leave.query.options(joinedload(Leave.requester))
+                    .join(User, User.id == Leave.requested_by)
+                    .filter(User.department_id.in_(dept_ids), Leave.status == RequestStatus.FACULTY_APPROVED.value)
+                    .order_by(Leave.applied_on.desc())
+                    .limit(10)
+                    .all()
+                )
 
-            pending_ods = OD.query.join(User, User.id == OD.requested_by).filter(
-                User.department_id.in_(dept_ids), OD.status == RequestStatus.FACULTY_APPROVED.value
-            ).order_by(OD.applied_on.desc()).limit(10).all()
+                pending_ods = (
+                    OD.query.options(joinedload(OD.requester))
+                    .join(User, User.id == OD.requested_by)
+                    .filter(User.department_id.in_(dept_ids), OD.status == RequestStatus.FACULTY_APPROVED.value)
+                    .order_by(OD.applied_on.desc())
+                    .limit(10)
+                    .all()
+                )
         elif current_user.role == Role.ADMIN.value:
-            pending_leaves = Leave.query.filter(Leave.status != RequestStatus.APPROVED.value, Leave.status != RequestStatus.REJECTED.value).order_by(Leave.applied_on.desc()).limit(10).all()
-            pending_ods = OD.query.filter(OD.status != RequestStatus.APPROVED.value, OD.status != RequestStatus.REJECTED.value).order_by(OD.applied_on.desc()).limit(10).all()
+            pending_leaves = (
+                Leave.query.options(joinedload(Leave.requester))
+                .filter(Leave.status != RequestStatus.APPROVED.value, Leave.status != RequestStatus.REJECTED.value)
+                .order_by(Leave.applied_on.desc())
+                .limit(10)
+                .all()
+            )
+            pending_ods = (
+                OD.query.options(joinedload(OD.requester))
+                .filter(OD.status != RequestStatus.APPROVED.value, OD.status != RequestStatus.REJECTED.value)
+                .order_by(OD.applied_on.desc())
+                .limit(10)
+                .all()
+            )
 
         for l in pending_leaves:
             applicant_name = l.applicant.full_name or l.applicant.username

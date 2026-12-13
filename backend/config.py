@@ -1,7 +1,6 @@
 import os
 from datetime import timedelta
-from urllib.parse import urlparse
-from urllib.parse import quote_plus
+from urllib.parse import parse_qsl, quote_plus, urlencode, urlparse, urlunparse
 
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -37,10 +36,19 @@ def normalize_database_uri(uri):
         return uri
 
     if uri.startswith("postgres://"):
-        return uri.replace("postgres://", "postgresql://", 1)
-
-    if uri.startswith("mysql://"):
+        uri = uri.replace("postgres://", "postgresql://", 1)
+    elif uri.startswith("mysql://"):
         return uri.replace("mysql://", "mysql+pymysql://", 1)
+
+    if uri.startswith("postgresql://") or uri.startswith("postgresql+"):
+        parsed = urlparse(uri)
+        query_items = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k.lower() != "pgbouncer"]
+        host = (parsed.hostname or "").lower()
+        if (host.endswith(".supabase.com") or host.endswith(".supabase.co")) and not any(
+            k.lower() == "sslmode" for k, _ in query_items
+        ):
+            query_items.append(("sslmode", "require"))
+        return urlunparse(parsed._replace(query=urlencode(query_items)))
 
     return uri
 
@@ -90,11 +98,16 @@ def build_engine_options(database_uri, environment_name):
         options["connect_args"] = {"check_same_thread": False}
         return options
 
+    # Keep per-worker connection footprint well within Supabase direct (60) and PgBouncer limits
+    parsed_uri = urlparse(database_uri)
+    is_pooler = "pooler.supabase.com" in database_uri or parsed_uri.port == 6543
+    default_recycle = 300 if is_pooler else 1800
     options.update(
         {
-            "pool_recycle": env_int("DB_POOL_RECYCLE_SECONDS", 1800),
-            "pool_size": env_int("DB_POOL_SIZE", 20 if environment_name == "production" else 10),
-            "max_overflow": env_int("DB_MAX_OVERFLOW", 30 if environment_name == "production" else 10),
+            "pool_recycle": env_int("DB_POOL_RECYCLE_SECONDS", default_recycle),
+            "pool_size": env_int("DB_POOL_SIZE", 5),
+            "max_overflow": env_int("DB_MAX_OVERFLOW", 10 if environment_name == "production" else 5),
+            "pool_timeout": env_int("DB_POOL_TIMEOUT_SECONDS", 30),
         }
     )
     return options
@@ -162,7 +175,6 @@ class BaseConfig:
     SQLALCHEMY_ENGINE_OPTIONS = build_engine_options(SQLALCHEMY_DATABASE_URI, ENV_NAME)
     MAX_CONTENT_LENGTH = env_int("MAX_CONTENT_LENGTH", 8 * 1024 * 1024)
     CORS_ALLOWED_ORIGINS = os.environ.get("CORS_ALLOWED_ORIGINS", "*")
-    REDIS_URL = os.environ.get("REDIS_URL")
 
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
@@ -237,7 +249,7 @@ class BaseConfig:
             if not app.config["SQLALCHEMY_DATABASE_URI"]:
                 errors.append("Set DATABASE_URL or the MYSQL_* environment variables for production.")
             elif app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite"):
-                errors.append("Production must use MySQL, not SQLite.")
+                errors.append("Production must use PostgreSQL (or MySQL), not SQLite.")
             if not app.config["SESSION_COOKIE_SECURE"]:
                 errors.append("SESSION_COOKIE_SECURE must be enabled in production.")
             if app.config["STORAGE_BACKEND"] not in {"s3", "oci", "supabase", "local"}:

@@ -1,5 +1,6 @@
 from datetime import datetime
 from flask import current_app
+from sqlalchemy import and_, case, func
 from ..extensions import db
 from ..models import (
     AttendanceRecord,
@@ -25,27 +26,33 @@ def get_attendance_sheet(class_group_id, date_obj):
         .order_by(User.register_number.asc(), User.full_name.asc(), User.username.asc())
         .all()
     )
+    if not students:
+        return []
+
+    student_ids = [s.id for s in students]
 
     existing_records = {
         r.student_id: r
         for r in AttendanceRecord.query.filter_by(class_group_id=class_group_id, date=date_obj).all()
     }
 
-    # Query all approved leaves overlapping date_obj
+    # Query approved leaves overlapping date_obj for students in this class
     approved_leaves = (
         Leave.query.filter(
             Leave.status == RequestStatus.APPROVED.value,
             Leave.start_date <= date_obj,
             Leave.end_date >= date_obj,
+            Leave.requested_by.in_(student_ids),
         ).all()
     )
     leave_map = {l.requested_by: l for l in approved_leaves}
 
-    # Query all approved ODs matching date_obj
+    # Query approved ODs matching date_obj for students in this class
     approved_ods = (
         OD.query.filter(
             OD.status == RequestStatus.APPROVED.value,
             OD.event_date == date_obj,
+            OD.requested_by.in_(student_ids),
         ).all()
     )
     od_map = {o.requested_by: o for o in approved_ods}
@@ -160,17 +167,30 @@ def sync_attendance_for_approved_leave(leave):
     When a leave request is approved by HOD, automatically updates any existing
     attendance records for the student within the leave date range, or creates them if missing.
     """
-    student = db.session.get(User, leave.requested_by)
-    current_date = leave.start_date
+    student_id = leave.requested_by
+    leave_id = leave.id
+    leave_reason = leave.reason
+    approved_by = leave.approved_by
+    start_date = leave.start_date
+    end_date = leave.end_date
+
+    student = db.session.get(User, student_id)
+    existing_by_date = {
+        r.date: r
+        for r in AttendanceRecord.query.filter(
+            AttendanceRecord.student_id == student_id,
+            AttendanceRecord.date >= start_date,
+            AttendanceRecord.date <= end_date,
+        ).all()
+    }
+    current_date = start_date
     updated = False
-    while current_date <= leave.end_date:
-        record = AttendanceRecord.query.filter_by(
-            student_id=leave.requested_by, date=current_date
-        ).first()
+    while current_date <= end_date:
+        record = existing_by_date.get(current_date)
         if record:
             record.status = AttendanceStatus.LEAVE.value
-            record.reason = f"Approved Leave: {leave.reason}"
-            record.leave_id = leave.id
+            record.reason = f"Approved Leave: {leave_reason}"
+            record.leave_id = leave_id
             updated = True
         elif student and student.class_group_id:
             record = AttendanceRecord(
@@ -178,9 +198,9 @@ def sync_attendance_for_approved_leave(leave):
                 class_group_id=student.class_group_id,
                 date=current_date,
                 status=AttendanceStatus.LEAVE.value,
-                reason=f"Approved Leave: {leave.reason}",
-                leave_id=leave.id,
-                marked_by=leave.approved_by or leave.requested_by,
+                reason=f"Approved Leave: {leave_reason}",
+                leave_id=leave_id,
+                marked_by=approved_by or student_id,
                 marked_on=utcnow(),
             )
             db.session.add(record)
@@ -220,44 +240,93 @@ def sync_attendance_for_approved_od(od):
     db.session.commit()
 
 
-def get_student_attendance_summary(student_id):
-    """
-    Calculates attendance statistics for a student using database SQL aggregation.
-    """
-    from sqlalchemy import func
+def _empty_attendance_summary():
+    return {
+        "total": 0,
+        "present": 0,
+        "absent": 0,
+        "leave": 0,
+        "od": 0,
+        "percentage": 100.0,
+    }
 
-    counts = dict(
-        db.session.query(AttendanceRecord.status, func.count(AttendanceRecord.id))
-        .filter(AttendanceRecord.student_id == student_id)
-        .group_by(AttendanceRecord.status)
-        .all()
-    )
 
-    present = counts.get(AttendanceStatus.PRESENT.value, 0)
-    absent = counts.get(AttendanceStatus.ABSENT.value, 0)
-    leave = counts.get(AttendanceStatus.LEAVE.value, 0)
-    od = counts.get(AttendanceStatus.OD.value, 0)
+def _finalize_attendance_summary(present, absent, leave, od):
     total = present + absent + leave + od
-
     if total == 0:
-        return {
-            "total": 0,
-            "present": 0,
-            "absent": 0,
-            "leave": 0,
-            "od": 0,
-            "percentage": 100.0,
-        }
-
-    # Present + OD counts towards effective attendance percentage
+        return _empty_attendance_summary()
     effective_present = present + od
-    percentage = round((effective_present / total) * 100.0, 1)
-
     return {
         "total": total,
         "present": present,
         "absent": absent,
         "leave": leave,
         "od": od,
-        "percentage": percentage,
+        "percentage": round((effective_present / total) * 100.0, 1),
     }
+
+
+def get_bulk_student_attendance_summaries(student_ids, include_direct_od_counts=False):
+    """
+    Calculates attendance statistics for a batch of students using grouped SQL aggregation.
+    When include_direct_od_counts=True, returns (summaries_by_id, direct_od_counts_by_id).
+    """
+    ids = [sid for sid in set(student_ids or []) if sid is not None]
+    summaries = {sid: _empty_attendance_summary() for sid in ids}
+    direct_od_counts = {sid: 0 for sid in ids}
+
+    if not ids:
+        return (summaries, direct_od_counts) if include_direct_od_counts else summaries
+
+    raw_counts = {sid: {} for sid in ids}
+    chunk_size = 500
+    for start in range(0, len(ids), chunk_size):
+        chunk = ids[start : start + chunk_size]
+        rows = (
+            db.session.query(
+                AttendanceRecord.student_id,
+                AttendanceRecord.status,
+                func.count(AttendanceRecord.id),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    AttendanceRecord.status == AttendanceStatus.OD.value,
+                                    AttendanceRecord.od_id.is_(None),
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+            )
+            .filter(AttendanceRecord.student_id.in_(chunk))
+            .group_by(AttendanceRecord.student_id, AttendanceRecord.status)
+            .all()
+        )
+        for sid, status, cnt, direct_od_cnt in rows:
+            raw_counts[sid][status] = int(cnt or 0)
+            if direct_od_cnt:
+                direct_od_counts[sid] += int(direct_od_cnt or 0)
+
+    for sid, status_map in raw_counts.items():
+        summaries[sid] = _finalize_attendance_summary(
+            status_map.get(AttendanceStatus.PRESENT.value, 0),
+            status_map.get(AttendanceStatus.ABSENT.value, 0),
+            status_map.get(AttendanceStatus.LEAVE.value, 0),
+            status_map.get(AttendanceStatus.OD.value, 0),
+        )
+
+    return (summaries, direct_od_counts) if include_direct_od_counts else summaries
+
+
+def get_student_attendance_summary(student_id):
+    """
+    Calculates attendance statistics for a single student using database SQL aggregation.
+    """
+    if student_id is None:
+        return _empty_attendance_summary()
+    return get_bulk_student_attendance_summaries([student_id]).get(student_id, _empty_attendance_summary())

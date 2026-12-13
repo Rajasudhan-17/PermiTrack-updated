@@ -1,14 +1,13 @@
 from datetime import datetime, timezone
 
 from flask import current_app
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm.exc import StaleDataError
 
 from ..extensions import db
 from ..models import ClassGroup, Leave, OD, RequestStatus, Role, User
 from .emailing import send_email
 from .audit import log_audit_event
-from .redis_client import get_cached_pending_counts, cache_pending_counts, invalidate_all_pending_counts
 
 
 def utcnow():
@@ -110,67 +109,77 @@ def pending_counts_for_user(user):
     if not user.is_authenticated:
         return pending_leave_count, pending_od_count
 
-    if user.id and user.role:
-        cached = get_cached_pending_counts(user.id, user.role)
-        if cached is not None:
-            return cached
-
     if user.role == Role.EVENT_COORDINATOR.value:
         pending_leave_count = 0
-        pending_od_count = OD.query.filter(
-            (OD.event_coordinator_id == user.id) | (OD.event_coordinator_id.is_(None)),
-            OD.status == RequestStatus.PENDING.value
-        ).count()
-    elif user.role == Role.MENTOR.value:
-        pending_leave_count = (
-            Leave.query.join(User, User.id == Leave.requested_by)
-            .filter(User.mentor_id == user.id, Leave.status == RequestStatus.PENDING.value)
-            .count()
+        pending_od_count = int(
+            db.session.query(func.count(OD.id))
+            .filter(
+                (OD.event_coordinator_id == user.id) | (OD.event_coordinator_id.is_(None)),
+                OD.status == RequestStatus.PENDING.value,
+            )
+            .scalar()
+            or 0
         )
-        pending_od_count = (
-            OD.query.join(User, User.id == OD.requested_by)
+    elif user.role == Role.MENTOR.value:
+        leave_subq = (
+            db.session.query(func.count(Leave.id))
+            .join(User, User.id == Leave.requested_by)
+            .filter(User.mentor_id == user.id, Leave.status == RequestStatus.PENDING.value)
+            .scalar_subquery()
+        )
+        od_subq = (
+            db.session.query(func.count(OD.id))
+            .join(User, User.id == OD.requested_by)
             .filter(
                 User.mentor_id == user.id,
-                OD.status.in_([RequestStatus.PENDING.value, RequestStatus.EVENT_COORDINATOR_APPROVED.value])
+                OD.status.in_([RequestStatus.PENDING.value, RequestStatus.EVENT_COORDINATOR_APPROVED.value]),
             )
-            .count()
+            .scalar_subquery()
+        )
+        pending_leave_count, pending_od_count = (
+            int(v or 0) for v in db.session.query(leave_subq, od_subq).one()
         )
     elif user.role == Role.FACULTY.value:
-        class_groups = ClassGroup.query.filter_by(faculty_id=user.id).all()
-        class_group_ids = [cg.id for cg in class_groups]
-        pending_leave_count = (
-            Leave.query.join(User, User.id == Leave.requested_by)
+        class_group_subq = select(ClassGroup.id).where(ClassGroup.faculty_id == user.id)
+        leave_subq = (
+            db.session.query(func.count(Leave.id))
+            .join(User, User.id == Leave.requested_by)
             .filter(
-                (User.faculty_id == user.id) | (User.class_group_id.in_(class_group_ids)),
-                Leave.status == RequestStatus.MENTOR_APPROVED.value
+                (User.faculty_id == user.id) | (User.class_group_id.in_(class_group_subq)),
+                Leave.status == RequestStatus.MENTOR_APPROVED.value,
             )
-            .count()
+            .scalar_subquery()
         )
-        pending_od_count = (
-            OD.query.join(User, User.id == OD.requested_by)
+        od_subq = (
+            db.session.query(func.count(OD.id))
+            .join(User, User.id == OD.requested_by)
             .filter(
-                (OD.faculty_id == user.id) | (User.faculty_id == user.id) | (User.class_group_id.in_(class_group_ids)),
-                OD.status == RequestStatus.MENTOR_APPROVED.value
+                (OD.faculty_id == user.id) | (User.faculty_id == user.id) | (User.class_group_id.in_(class_group_subq)),
+                OD.status == RequestStatus.MENTOR_APPROVED.value,
             )
-            .count()
+            .scalar_subquery()
+        )
+        pending_leave_count, pending_od_count = (
+            int(v or 0) for v in db.session.query(leave_subq, od_subq).one()
         )
     elif user.role == Role.HOD.value:
-        dept_ids = [user.department_id] if user.department_id else []
-        if user.department and user.department.id not in dept_ids:
-            dept_ids.append(user.department.id)
-        pending_leave_count = (
-            Leave.query.join(User, User.id == Leave.requested_by)
-            .filter(User.department_id.in_(dept_ids), Leave.status == RequestStatus.FACULTY_APPROVED.value)
-            .count()
-        )
-        pending_od_count = (
-            OD.query.join(User, User.id == OD.requested_by)
-            .filter(User.department_id.in_(dept_ids), OD.status == RequestStatus.FACULTY_APPROVED.value)
-            .count()
-        )
-
-    if user.id and user.role:
-        cache_pending_counts(user.id, user.role, pending_leave_count, pending_od_count, ttl_seconds=60)
+        dept_id = user.department_id or (user.department.id if user.department else None)
+        if dept_id:
+            leave_subq = (
+                db.session.query(func.count(Leave.id))
+                .join(User, User.id == Leave.requested_by)
+                .filter(User.department_id == dept_id, Leave.status == RequestStatus.FACULTY_APPROVED.value)
+                .scalar_subquery()
+            )
+            od_subq = (
+                db.session.query(func.count(OD.id))
+                .join(User, User.id == OD.requested_by)
+                .filter(User.department_id == dept_id, OD.status == RequestStatus.FACULTY_APPROVED.value)
+                .scalar_subquery()
+            )
+            pending_leave_count, pending_od_count = (
+                int(v or 0) for v in db.session.query(leave_subq, od_subq).one()
+            )
 
     return pending_leave_count, pending_od_count
 
@@ -362,7 +371,6 @@ def submit_leave_request(user, start_date, end_date, reason, is_emergency):
         )
         db.session.add(leave)
         db.session.commit()
-        invalidate_all_pending_counts()
         log_audit_event("LEAVE_REQUESTED", leave)
         notify_leave_submission(leave, locked_user)
         return True, leave, None
@@ -456,7 +464,6 @@ def apply_leave_review(leave_id, reviewer_id, action, comment):
         leave.review_comment = comment
         leave.reviewed_on = utcnow()
         db.session.commit()
-        invalidate_all_pending_counts()
         log_audit_event(
             f"LEAVE_REVIEW_{action}",
             leave,
@@ -582,7 +589,6 @@ def apply_od_review(od_id, reviewer_id, action, comment):
         od.review_comment = comment
         od.reviewed_on = utcnow()
         db.session.commit()
-        invalidate_all_pending_counts()
         log_audit_event(
             f"OD_REVIEW_{action}",
             od,

@@ -150,15 +150,39 @@ def process_email_queue(limit=None):
     max_retries = current_app.config.get("EMAIL_MAX_RETRIES", 5)
 
     batch = queued_email_batch(limit=limit)
-    for queued_email in batch:
-        # Atomic double-check status to prevent multi-process duplicate execution
-        if queued_email.status not in (EmailStatus.QUEUED.value, EmailStatus.FAILED.value):
-            continue
+    if not batch:
+        db.session.rollback()
+        return 0
 
+    claimed = []
+    for queued_email in batch:
+        updated = (
+            db.session.query(EmailQueue)
+            .filter(
+                EmailQueue.id == queued_email.id,
+                EmailQueue.status.in_([EmailStatus.QUEUED.value, EmailStatus.FAILED.value]),
+            )
+            .update(
+                {
+                    "status": EmailStatus.SENDING.value,
+                    "attempts": EmailQueue.attempts + 1,
+                },
+                synchronize_session=False,
+            )
+        )
+        if updated == 1:
+            db.session.expire(queued_email)
+            claimed.append(queued_email)
+
+    if not claimed:
+        db.session.rollback()
+        return 0
+
+    # Persist all SENDING transitions in one transaction so DB row locks release before SMTP/API I/O
+    db.session.commit()
+
+    for queued_email in claimed:
         recipients = deserialize_recipients(queued_email.recipients)
-        queued_email.status = EmailStatus.SENDING.value
-        queued_email.attempts += 1
-        db.session.commit()
 
         try:
             send_email_now(queued_email.subject, recipients, queued_email.body)

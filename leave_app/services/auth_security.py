@@ -1,10 +1,26 @@
 from datetime import timedelta
 
 from flask import current_app
+from sqlalchemy import func, or_
 from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from ..extensions import db
-from ..models import LoginAttempt, utcnow
+from ..models import LoginAttempt, User, utcnow
+
+
+def find_user_for_login(identifier):
+    """Case-insensitive user lookup across username, email, and register_number."""
+    cleaned = (identifier or "").strip()
+    if not cleaned:
+        return None
+    lower_ident = cleaned.lower()
+    return User.query.filter(
+        or_(
+            func.lower(User.username) == lower_ident,
+            func.lower(User.email) == lower_ident,
+            func.lower(User.register_number) == lower_ident,
+        )
+    ).first()
 
 
 def login_rate_limit_key(username, ip_address):

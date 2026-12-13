@@ -421,34 +421,50 @@ def test_get_student_detail(client, seed_data):
     assert "total_working_days" in data["attendance"]
 
 
-def test_redis_token_caching_and_invalidation(client, seed_data):
-    from leave_app.services.redis_client import get_redis_client, get_cached_token_user_id
+def test_api_token_postgres_lifecycle_without_redis(client, app, seed_data):
     from leave_app.blueprints.api import hash_token
+    from leave_app.extensions import db
+    from leave_app.models import APIToken, User
 
     student = seed_data["student"]
 
-    # 1. Login should pre-warm / cache token in Redis
+    # 1. Login creates a database-backed APIToken record (no Redis required)
     res_login = client.post("/api/v1/auth/login", json={"username": student.username, "password": "password"})
     assert res_login.status_code == 200
     token = res_login.get_json()["token"]
     hashed = hash_token(token)
 
-    r = get_redis_client()
-    if r:
-        cached_id = get_cached_token_user_id(hashed)
-        assert cached_id == student.id
+    token_row = db.session.query(APIToken).filter_by(hashed_token=hashed).first()
+    assert token_row is not None
+    assert token_row.user_id == student.id
+    assert token_row.is_revoked is False
 
-    # 2. Authenticated request using cached token
+    # 2. Authenticated request succeeds directly via PostgreSQL/SQLAlchemy lookup
     res_dash = client.get("/api/v1/dashboard", headers={"X-API-Token": token})
     assert res_dash.status_code == 200
 
-    # 3. Logout should invalidate the Redis cache
+    # 3. Blocked user is rejected immediately via DB lookup
+    student_row = db.session.get(User, student.id)
+    student_row.is_blocked = True
+    db.session.commit()
+
+    res_blocked = client.get("/api/v1/dashboard", headers={"X-API-Token": token})
+    assert res_blocked.status_code == 401
+
+    student_row = db.session.get(User, student.id)
+    student_row.is_blocked = False
+    db.session.commit()
+    assert client.get("/api/v1/dashboard", headers={"X-API-Token": token}).status_code == 200
+
+    # 4. Logout marks the APIToken row revoked and immediately invalidates access
     res_logout = client.post("/api/v1/auth/logout", headers={"X-API-Token": token})
     assert res_logout.status_code == 200
 
-    if r:
-        cached_id_after = get_cached_token_user_id(hashed)
-        assert cached_id_after is None
+    revoked_row = db.session.query(APIToken).filter_by(hashed_token=hashed).one()
+    assert revoked_row.is_revoked is True
+
+    res_after = client.get("/api/v1/dashboard", headers={"X-API-Token": token})
+    assert res_after.status_code == 401
 
 
 
