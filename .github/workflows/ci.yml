@@ -1,0 +1,40 @@
+name: PermiTrack CI
+
+on:
+  push:
+    branches: [main, "hardening/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-and-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Run backend tests
+        working-directory: backend
+        run: python -m pytest tests -v
+      - name: Run root mirrored tests and parity checks
+        run: python -m pytest tests -v
+
+  frontend-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install root Node dependencies
+        run: npm ci
+      - name: TypeScript check and production build
+        working-directory: frontend
+        run: npm run lint && npm run build
+      - name: Frontend Vitest tests
+        working-directory: frontend
+        run: npm test

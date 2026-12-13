@@ -1,0 +1,143 @@
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { NotificationsProvider } from '../context/NotificationsContext';
+import { NotificationMenu } from '../components/layout/NotificationMenu';
+import { ErrorBoundary } from '../components/ui/ErrorBoundary';
+import { StudentsListPage } from '../pages/StudentsListPage';
+import { LoginPage } from '../pages/LoginPage';
+import { notificationsApi } from '../api/profile';
+import { studentsApi } from '../api/students';
+import { authApi } from '../api/auth';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('PermiTrack frontend hardening smoke suite', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('deduplicates NotificationMenu fetches across multiple mounted consumers', async () => {
+    const spy = vi.spyOn(notificationsApi, 'getNotifications').mockResolvedValue([
+      {
+        id: 'leave-1',
+        title: 'Leave Approved',
+        message: 'Approved by HOD',
+        time: '2026-10-01 10:00',
+        type: 'leave',
+        unread: true,
+      },
+    ]);
+
+    render(
+      <NotificationsProvider enabled={true} authKey="1:student">
+        <NotificationMenu />
+        <NotificationMenu />
+      </NotificationsProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText('1')).toHaveLength(2);
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches paginated students and avoids duplicate detail requests on row click', async () => {
+    const pageSpy = vi.spyOn(studentsApi, 'getStudentsPage').mockResolvedValue({
+      items: [
+        {
+          id: 42,
+          username: 'st_42',
+          full_name: 'Student FortyTwo',
+          register_number: '3106240042',
+          email: 'st42@example.com',
+          department: 'IT',
+          class_group: 'Year 2 A',
+          attendance: {
+            total_working_days: 10,
+            present_days: 9,
+            absent_days: 1,
+            leave_days: 0,
+            od_days: 0,
+            percentage: 90,
+          },
+          leaves_count: 1,
+          ods_count: 0,
+        },
+      ],
+      pagination: { page: 1, per_page: 25, total: 1, pages: 1 },
+    });
+
+    const detailSpy = vi.spyOn(studentsApi, 'getStudentDetail').mockResolvedValue({
+      student: {
+        id: 42,
+        full_name: 'Student FortyTwo',
+        username: 'st_42',
+        register_number: '3106240042',
+        email: 'st42@example.com',
+        department: 'IT',
+        class_group: 'Year 2 A',
+        mentor_name: 'Mentor A',
+        faculty_name: 'Faculty A',
+      },
+      attendance: {
+        total_working_days: 10,
+        present_days: 9,
+        absent_days: 1,
+        leave_days: 0,
+        od_days: 0,
+        percentage: 90,
+      },
+      leaves: [],
+      ods: [],
+    });
+
+    render(<StudentsListPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Student FortyTwo')).toBeTruthy();
+    });
+    expect(pageSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText('View Details'));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Profile & History/)).toBeTruthy();
+    });
+    expect(detailSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders ErrorBoundary fallback when a child throws unexpectedly', () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Crash: React.FC = () => {
+      throw new Error('Boom crash');
+    };
+
+    render(
+      <ErrorBoundary>
+        <Crash />
+      </ErrorBoundary>
+    );
+
+    expect(screen.getByText('Something went wrong')).toBeTruthy();
+    expect(screen.getByText('Boom crash')).toBeTruthy();
+    consoleSpy.mockRestore();
+  });
+
+  it('submits LoginPage credentials and surfaces authentication errors safely', async () => {
+    const loginSpy = vi.spyOn(authApi, 'login').mockRejectedValue(new Error('Invalid credentials'));
+    render(<LoginPage onLoginSuccess={vi.fn()} />);
+
+    fireEvent.change(screen.getByPlaceholderText(/310624205188/i), { target: { value: 'student1' } });
+    fireEvent.change(screen.getByPlaceholderText('••••••••'), { target: { value: 'wrongpass' } });
+    fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Invalid credentials')).toBeTruthy();
+    });
+    expect(loginSpy).toHaveBeenCalledWith('student1', 'wrongpass');
+  });
+});

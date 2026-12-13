@@ -79,7 +79,7 @@ def _delete_od_records(ods):
     return deleted_count
 
 
-def _delete_user_related_records(user):
+def _delete_user_related_records(user, fallback_marker_id=None):
     from ..models import APIToken, OTPToken, AuditLog, AttendanceRecord
 
     APIToken.query.filter_by(user_id=user.id).delete(synchronize_session=False)
@@ -87,30 +87,36 @@ def _delete_user_related_records(user):
 
     AuditLog.query.filter_by(actor_id=user.id).update({"actor_id": None}, synchronize_session=False)
 
-    AttendanceRecord.query.filter(
-        (AttendanceRecord.student_id == user.id) | (AttendanceRecord.marked_by == user.id)
-    ).delete(synchronize_session=False)
+    # Preserve students' attendance/leave/OD academic history when removing staff members
+    if fallback_marker_id and fallback_marker_id != user.id:
+        AttendanceRecord.query.filter_by(marked_by=user.id).update(
+            {"marked_by": fallback_marker_id}, synchronize_session=False
+        )
+    elif AttendanceRecord.query.filter_by(marked_by=user.id).first() is not None:
+        raise ValueError("Cannot delete a staff member with marked attendance history without reassigning marker.")
+
+    AttendanceRecord.query.filter_by(student_id=user.id).delete(synchronize_session=False)
 
     User.query.filter_by(faculty_id=user.id).update({"faculty_id": None}, synchronize_session=False)
     User.query.filter_by(mentor_id=user.id).update({"mentor_id": None}, synchronize_session=False)
 
     Department.query.filter_by(hod_id=user.id).update({"hod_id": None}, synchronize_session=False)
     ClassGroup.query.filter_by(faculty_id=user.id).update({"faculty_id": None}, synchronize_session=False)
+    Leave.query.filter_by(approved_by=user.id).update({"approved_by": None}, synchronize_session=False)
+    OD.query.filter_by(approved_by=user.id).update({"approved_by": None}, synchronize_session=False)
+    OD.query.filter_by(faculty_id=user.id).update({"faculty_id": None}, synchronize_session=False)
     OD.query.filter_by(event_coordinator_id=user.id).update({"event_coordinator_id": None}, synchronize_session=False)
 
-    leave_rows = (
-        Leave.query.filter((Leave.requested_by == user.id) | (Leave.approved_by == user.id))
+    unique_leaves = (
+        Leave.query.filter_by(requested_by=user.id)
         .order_by(Leave.id.asc())
         .all()
     )
-    unique_leaves = list({leave.id: leave for leave in leave_rows}.values())
-
-    od_rows = (
-        OD.query.filter((OD.requested_by == user.id) | (OD.approved_by == user.id) | (OD.faculty_id == user.id))
+    unique_ods = (
+        OD.query.filter_by(requested_by=user.id)
         .order_by(OD.id.asc())
         .all()
     )
-    unique_ods = list({od.id: od for od in od_rows}.values())
 
     leave_count = _delete_leave_records(unique_leaves, restore_balance=True)
     od_count = _delete_od_records(unique_ods)
@@ -352,7 +358,7 @@ def delete_user(user_id):
             flash("At least one admin account must remain in the system.", "danger")
             return redirect(url_for("admin.admin_create_user"))
 
-    leave_count, od_count = _delete_user_related_records(user)
+    leave_count, od_count = _delete_user_related_records(user, fallback_marker_id=current_user.id)
 
     Department.query.filter_by(hod_id=user.id).update({"hod_id": None}, synchronize_session=False)
     ClassGroup.query.filter_by(faculty_id=user.id).update({"faculty_id": None}, synchronize_session=False)

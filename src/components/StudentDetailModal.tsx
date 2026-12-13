@@ -33,25 +33,34 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
   const [activeTab, setActiveTab] = useState<'overview' | 'leaves' | 'ods'>('overview');
 
   useEffect(() => {
-    if (isOpen && studentId) {
-      setLoading(true);
-      setErrorMsg(null);
-      setActiveTab('overview');
-      studentsApi
-        .getStudentDetail(studentId)
-        .then((data) => {
-          setDetailData(data);
-        })
-        .catch((err) => {
-          console.error('Failed to load student profile detail:', err);
-          setErrorMsg(err.message || 'Failed to load student details.');
-        })
-        .finally(() => {
-          setLoading(false);
-        });
-    } else {
+    if (!isOpen || !studentId) {
       setDetailData(null);
+      return;
     }
+
+    const controller = new AbortController();
+    setLoading(true);
+    setErrorMsg(null);
+    setActiveTab('overview');
+    studentsApi
+      .getStudentDetail(studentId, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setDetailData(data);
+        }
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError' || controller.signal.aborted) return;
+        console.error('Failed to load student profile detail:', err);
+        setErrorMsg(err.message || 'Failed to load student details.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+
+    return () => controller.abort();
   }, [isOpen, studentId]);
 
   if (!isOpen) return null;

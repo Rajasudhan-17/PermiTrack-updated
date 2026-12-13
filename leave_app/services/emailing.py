@@ -48,6 +48,12 @@ def send_email_now(subject, recipients, body):
         return
 
     if current_app.config.get("TESTING") or not mail_is_configured():
+        if (
+            not current_app.config.get("TESTING")
+            and str(current_app.config.get("ENV_NAME", "")).lower() == "production"
+            and not mail_is_configured()
+        ):
+            raise RuntimeError("Mail delivery backend is not configured in production.")
         # Fallback to local files in development/testing
         sent_emails_dir = os.path.join(current_app.instance_path, "sent_emails")
         os.makedirs(sent_emails_dir, exist_ok=True)
@@ -126,12 +132,39 @@ def send_email(subject, recipients, body):
     queue_email(subject, recipients, body)
 
 
+def recover_orphaned_sending_emails(now=None, stale_minutes=5, max_retries=None):
+    """Recover queued email rows stranded in SENDING past their processing lease deadline."""
+    now = now or utcnow()
+    retry_limit = max_retries if max_retries is not None else current_app.config.get("EMAIL_MAX_RETRIES", 5)
+    recovered = (
+        db.session.query(EmailQueue)
+        .filter(
+            EmailQueue.status == EmailStatus.SENDING.value,
+            EmailQueue.available_at <= now,
+        )
+        .update(
+            {
+                "status": EmailStatus.FAILED.value,
+                "last_error": "Recovered stale SENDING job after worker lease timeout.",
+                "available_at": now if retry_limit else now + timedelta(hours=24),
+            },
+            synchronize_session=False,
+        )
+    )
+    if recovered:
+        db.session.commit()
+        current_app.logger.warning("Recovered %s orphaned SENDING email job(s).", recovered)
+    return int(recovered or 0)
+
+
 def queued_email_batch(limit=None):
     batch_limit = limit or current_app.config.get("EMAIL_BATCH_SIZE", 50)
+    max_retries = current_app.config.get("EMAIL_MAX_RETRIES", 5)
     now = utcnow()
     query = (
         EmailQueue.query.filter(
             EmailQueue.status.in_([EmailStatus.QUEUED.value, EmailStatus.FAILED.value]),
+            EmailQueue.attempts < max_retries,
             EmailQueue.available_at <= now,
         )
         .order_by(EmailQueue.available_at.asc(), EmailQueue.created_at.asc())
@@ -148,12 +181,17 @@ def queued_email_batch(limit=None):
 def process_email_queue(limit=None):
     processed = 0
     max_retries = current_app.config.get("EMAIL_MAX_RETRIES", 5)
+    stale_minutes = max(1, int(current_app.config.get("EMAIL_SENDING_LEASE_MINUTES", 5)))
+    now = utcnow()
+
+    recover_orphaned_sending_emails(now=now, stale_minutes=stale_minutes, max_retries=max_retries)
 
     batch = queued_email_batch(limit=limit)
     if not batch:
         db.session.rollback()
         return 0
 
+    lease_deadline = now + timedelta(minutes=stale_minutes)
     claimed = []
     for queued_email in batch:
         updated = (
@@ -166,6 +204,7 @@ def process_email_queue(limit=None):
                 {
                     "status": EmailStatus.SENDING.value,
                     "attempts": EmailQueue.attempts + 1,
+                    "available_at": lease_deadline,
                 },
                 synchronize_session=False,
             )

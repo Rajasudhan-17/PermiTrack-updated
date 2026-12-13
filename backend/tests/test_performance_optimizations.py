@@ -694,7 +694,7 @@ def test_email_worker_single_leader_and_postgres_leases(app, seed_data, tmp_path
             faculty_id=seed_data["faculty"].id,
             event_date=date.today(),
             reason="Symposium",
-            status=RequestStatus.PENDING.value,
+            status=RequestStatus.MENTOR_APPROVED.value,
         )
     )
     db.session.commit()

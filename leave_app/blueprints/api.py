@@ -879,19 +879,24 @@ def api_create_leave(current_user):
     if end_date < start_date:
         return jsonify({"message": "end_date cannot be earlier than start_date"}), 400
 
+    proof_filename = None
+    proof_mimetype = None
+    if proof and proof.filename:
+        proof_filename, proof_mimetype, proof_err = validate_uploaded_proof(proof)
+        if proof_err:
+            return jsonify({"message": proof_err}), 400
+
     success, leave, response = submit_leave_request(current_user, start_date, end_date, reason, is_emergency)
     if not success:
         return jsonify({"message": response[0] if response else "Failed to submit leave"}), 400
 
-    if proof and proof.filename:
-        proof_filename, proof_mimetype, proof_err = validate_uploaded_proof(proof)
-        if not proof_err:
-            prefix = current_app.config.get("LEAVE_UPLOAD_PREFIX", "leave_proofs")
-            save_uploaded_file(proof, prefix, proof_filename, proof_mimetype)
-            leave.proof_filename = proof_filename
-            leave.proof_mimetype = proof_mimetype
-            leave.proof_uploaded_on = utcnow()
-            db.session.commit()
+    if proof_filename:
+        prefix = current_app.config.get("LEAVE_UPLOAD_PREFIX", "leave_proofs")
+        save_uploaded_file(proof, prefix, proof_filename, proof_mimetype)
+        leave.proof_filename = proof_filename
+        leave.proof_mimetype = proof_mimetype
+        leave.proof_uploaded_on = utcnow()
+        db.session.commit()
 
     return jsonify({"message": "Leave request submitted successfully", "leave_id": leave.id}), 201
 
@@ -1661,7 +1666,7 @@ def api_admin_delete_user(current_user, user_id):
         if User.query.filter_by(role=Role.ADMIN.value).count() <= 1:
             return jsonify({"message": "At least one admin account must remain"}), 400
 
-    leave_count, od_count = _delete_user_related_records(user)
+    leave_count, od_count = _delete_user_related_records(user, fallback_marker_id=current_user.id)
     Department.query.filter_by(hod_id=user.id).update({"hod_id": None}, synchronize_session=False)
     ClassGroup.query.filter_by(faculty_id=user.id).update({"faculty_id": None}, synchronize_session=False)
 

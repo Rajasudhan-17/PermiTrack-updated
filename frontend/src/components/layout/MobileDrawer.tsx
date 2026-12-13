@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { 
   X, 
   LayoutDashboard, 
@@ -39,9 +39,12 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
   onSwitchRole,
   onNavigate,
 }) => {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -51,7 +54,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
       document.body.style.overflow = '';
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   const handleNavigate = (path: string, e: React.MouseEvent) => {
     e.preventDefault();

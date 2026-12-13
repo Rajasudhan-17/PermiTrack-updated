@@ -307,6 +307,7 @@ def submit_leave_request(user, start_date, end_date, reason, is_emergency):
             Leave.status.in_(
                 [
                     RequestStatus.PENDING.value,
+                    RequestStatus.MENTOR_APPROVED.value,
                     RequestStatus.FACULTY_APPROVED.value,
                     RequestStatus.APPROVED.value,
                 ]

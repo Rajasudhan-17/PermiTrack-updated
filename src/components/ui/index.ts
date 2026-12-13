@@ -19,3 +19,4 @@ export * from './Modal';
 export * from './Dropdown';
 export * from './Toast';
 export * from './PaginationBar';
+export * from './ErrorBoundary';

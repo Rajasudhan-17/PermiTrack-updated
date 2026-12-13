@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { 
   X, 
   LayoutDashboard, 
@@ -39,9 +39,12 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
   onSwitchRole,
   onNavigate,
 }) => {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -51,7 +54,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
       document.body.style.overflow = '';
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   const handleNavigate = (path: string, e: React.MouseEvent) => {
     e.preventDefault();
@@ -104,7 +107,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-semibold text-text-primary truncate group-hover:text-primary transition-colors">{userName}</h4>
-              <span className="text-[11px] font-medium text-primary">View Profile &rrArr;</span>
+              <span className="text-[11px] font-medium text-primary">View Profile &rarr;</span>
             </div>
             <div className="flex items-center gap-2 mt-0.5">
               <Badge variant="primary" size="sm">

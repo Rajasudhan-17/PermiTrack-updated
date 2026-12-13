@@ -57,9 +57,11 @@ export interface AttendanceSheetItem {
 export const attendanceApi = {
   getClassGroups: () => client.get<{ class_groups: ClassGroupOption[] }>('/attendance'),
 
-  getAttendanceSheet: (classId: number, dateStr: string) =>
+  getAttendanceSheet: (classId: number, dateStr: string, signal?: AbortSignal) =>
     client.get<{ class_id: number; date: string; sheet: AttendanceSheetItem[] }>(
-      `/attendance/sheet?class_id=${classId}&date=${dateStr}`
+      `/attendance/sheet?class_id=${classId}&date=${dateStr}`,
+      undefined,
+      signal
     ),
 
   saveAttendance: (

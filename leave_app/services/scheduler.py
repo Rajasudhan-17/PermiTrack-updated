@@ -10,7 +10,7 @@ from datetime import timedelta
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from ..extensions import db
-from ..models import ClassGroup, Leave, OD, RequestStatus, Role, User, WorkerLease, utcnow
+from ..models import APIToken, ClassGroup, Leave, LoginAttempt, OD, OTPToken, RequestStatus, Role, User, WorkerLease, utcnow
 from .emailing import send_email, process_email_queue
 
 
@@ -151,7 +151,7 @@ def queue_daily_summary_emails():
     if faculty_ids:
         pending_ods_by_fac = dict(
             db.session.query(OD.faculty_id, func.count(OD.id))
-            .filter(OD.faculty_id.in_(faculty_ids), OD.status == RequestStatus.PENDING.value)
+            .filter(OD.faculty_id.in_(faculty_ids), OD.status == RequestStatus.MENTOR_APPROVED.value)
             .group_by(OD.faculty_id)
             .all()
         )
@@ -159,7 +159,7 @@ def queue_daily_summary_emails():
             db.session.query(ClassGroup.faculty_id, func.count(Leave.id))
             .join(User, User.class_group_id == ClassGroup.id)
             .join(Leave, Leave.requested_by == User.id)
-            .filter(ClassGroup.faculty_id.in_(faculty_ids), Leave.status == RequestStatus.PENDING.value)
+            .filter(ClassGroup.faculty_id.in_(faculty_ids), Leave.status == RequestStatus.MENTOR_APPROVED.value)
             .group_by(ClassGroup.faculty_id)
             .all()
         )
@@ -210,6 +210,45 @@ def queue_daily_summary_emails():
             )
 
 
+def purge_expired_auth_artifacts(retention_days=7):
+    """Purge expired/revoked APIToken rows, used/expired OTPToken rows, and stale LoginAttempt rows."""
+    now = utcnow()
+    cutoff = now - timedelta(days=retention_days)
+
+    deleted_tokens = (
+        db.session.query(APIToken)
+        .filter((APIToken.expires_at < now) | ((APIToken.is_revoked == True) & (APIToken.created_at < cutoff)))
+        .delete(synchronize_session=False)
+    )
+    deleted_otps = (
+        db.session.query(OTPToken)
+        .filter((OTPToken.expires_at < now) | ((OTPToken.is_used == True) & (OTPToken.expires_at < cutoff)))
+        .delete(synchronize_session=False)
+    )
+    deleted_attempts = (
+        db.session.query(LoginAttempt)
+        .filter(
+            (LoginAttempt.locked_until.is_(None) & (LoginAttempt.last_attempt_at < cutoff))
+            | (LoginAttempt.locked_until < now - timedelta(days=1))
+        )
+        .delete(synchronize_session=False)
+    )
+    db.session.commit()
+    return {
+        "api_tokens": int(deleted_tokens or 0),
+        "otp_tokens": int(deleted_otps or 0),
+        "login_attempts": int(deleted_attempts or 0),
+    }
+
+
+def run_scheduled_auth_cleanup(owner_id=None, ttl_seconds=21600):
+    """Execute expired token/OTP cleanup only on the coordinator holding the PostgreSQL lease."""
+    if not acquire_distributed_lease("auth_artifact_cleanup", owner_id=owner_id, ttl_seconds=ttl_seconds):
+        return False
+    purge_expired_auth_artifacts()
+    return True
+
+
 def run_scheduled_daily_summary(owner_id=None, ttl_seconds=3600):
     """Run daily summary queuing only if this instance acquires the PostgreSQL coordinator lease."""
     if not acquire_distributed_lease("daily_summary_emails", owner_id=owner_id, ttl_seconds=ttl_seconds):
@@ -245,6 +284,7 @@ def run_email_worker_loop(app, once=False):
                 with app.app_context():
                     if acquire_distributed_lease("email_worker", owner_id=owner_id, ttl_seconds=idle_interval + 60):
                         processed = process_email_queue()
+                    run_scheduled_auth_cleanup(owner_id=owner_id)
             except Exception as exc:
                 app.logger.error("Error in background email queue processor: %s", exc)
             if once:

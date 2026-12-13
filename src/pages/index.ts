@@ -4,7 +4,6 @@ export * from './MyLeavesPage';
 export * from './ApplyLeavePage';
 export * from './MyOdsPage';
 export * from './ApplyOdPage';
-export * from './AttendancePage';
 export * from './FacultyAttendancePage';
 export * from './ProfilePage';
 export * from './NotificationsPage';

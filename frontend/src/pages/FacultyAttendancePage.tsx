@@ -44,25 +44,27 @@ export const FacultyAttendancePage: React.FC = () => {
   }, []);
 
   // Fetch attendance sheet whenever selected class or date changes
-  const loadAttendanceSheet = async () => {
+  const loadAttendanceSheet = async (signal?: AbortSignal) => {
     if (!selectedClassId) return;
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await attendanceApi.getAttendanceSheet(Number(selectedClassId), targetDate);
-      setStudents(res.sheet);
+      const res = await attendanceApi.getAttendanceSheet(Number(selectedClassId), targetDate, signal);
+      if (!signal?.aborted) setStudents(res.sheet);
     } catch (err: any) {
+      if (err?.name === 'AbortError' || signal?.aborted) return;
       setErrorMsg(err.message || 'Failed to fetch student roster for selected class.');
       setStudents([]);
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    if (selectedClassId) {
-      loadAttendanceSheet();
-    }
+    if (!selectedClassId) return;
+    const controller = new AbortController();
+    void loadAttendanceSheet(controller.signal);
+    return () => controller.abort();
   }, [selectedClassId, targetDate]);
 
   const handleStatusChange = (studentId: number, status: 'PRESENT' | 'ABSENT' | 'LEAVE' | 'OD') => {
@@ -107,7 +109,7 @@ export const FacultyAttendancePage: React.FC = () => {
             variant="outline"
             size="sm"
             icon={<RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />}
-            onClick={loadAttendanceSheet}
+            onClick={() => void loadAttendanceSheet()}
             disabled={!selectedClassId}
           >
             Refresh Roster
