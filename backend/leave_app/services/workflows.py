@@ -206,6 +206,7 @@ def build_leave_conflict_snapshot(leave):
             Leave.status.in_(
                 [
                     RequestStatus.PENDING.value,
+                    RequestStatus.MENTOR_APPROVED.value,
                     RequestStatus.FACULTY_APPROVED.value,
                     RequestStatus.APPROVED.value,
                 ]
@@ -222,6 +223,8 @@ def build_leave_conflict_snapshot(leave):
             OD.status.in_(
                 [
                     RequestStatus.PENDING.value,
+                    RequestStatus.EVENT_COORDINATOR_APPROVED.value,
+                    RequestStatus.MENTOR_APPROVED.value,
                     RequestStatus.FACULTY_APPROVED.value,
                     RequestStatus.APPROVED.value,
                 ]

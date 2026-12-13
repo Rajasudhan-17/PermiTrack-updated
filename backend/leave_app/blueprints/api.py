@@ -1343,6 +1343,9 @@ def api_change_password(current_user):
         return jsonify({"message": "New password and confirmation password do not match"}), 400
 
     current_user.set_password(new_password)
+    APIToken.query.filter_by(user_id=current_user.id, is_revoked=False).update({"is_revoked": True})
+    current_user.api_token = None
+    current_user.token_expires_at = None
     db.session.commit()
 
     from ..services.audit import log_audit_event
@@ -1596,7 +1599,9 @@ def api_admin_create_user(current_user):
     if role not in valid_roles:
         return jsonify({"message": "Invalid role specified"}), 400
 
-    if User.query.filter((User.username == username) | (User.email == email)).first():
+    if User.query.filter(
+        (func.lower(User.username) == username.lower()) | (func.lower(User.email) == email.lower())
+    ).first():
         return jsonify({"message": "A user with that username or email already exists"}), 400
 
     register_number = None
@@ -1604,11 +1609,11 @@ def api_admin_create_user(current_user):
     father_name = None
 
     if role == Role.STUDENT.value:
-        register_number = data.get("register_number", "").strip()
+        register_number = data.get("register_number", "").strip() or None
         dob_raw = data.get("date_of_birth", "").strip()
-        father_name = data.get("father_name", "").strip()
+        father_name = data.get("father_name", "").strip() or None
 
-        if register_number and User.query.filter_by(register_number=register_number).first():
+        if register_number and User.query.filter(func.lower(User.register_number) == register_number.lower()).first():
             return jsonify({"message": "A student with that register number already exists"}), 400
 
         if dob_raw:
@@ -2064,32 +2069,44 @@ def api_notifications(current_user):
         return dt > read_at
 
     # 1. FOR ALL USERS (especially Students): Leaves applied by user
-    user_leaves = Leave.query.filter_by(requested_by=current_user.id).order_by(Leave.applied_on.desc()).limit(15).all()
+    user_leaves = (
+        Leave.query.filter_by(requested_by=current_user.id)
+        .order_by(func.coalesce(Leave.reviewed_on, Leave.applied_on).desc())
+        .limit(15)
+        .all()
+    )
     for l in user_leaves:
         status_text = "approved" if l.status == RequestStatus.APPROVED.value else "rejected" if l.status == RequestStatus.REJECTED.value else f"status updated to {l.status}"
-        
+        event_dt = max(l.reviewed_on, l.applied_on) if (l.reviewed_on and l.applied_on) else (l.reviewed_on or l.applied_on)
+
         notifications.append({
             "id": f"leave-{l.id}",
             "title": f"Leave Request #{l.id} ({l.status})",
             "message": f"Your leave request for {l.start_date.strftime('%Y-%m-%d')} to {l.end_date.strftime('%Y-%m-%d')} has been {status_text}.",
-            "time": l.applied_on.strftime("%Y-%m-%d %H:%M"),
+            "time": event_dt.strftime("%Y-%m-%d %H:%M"),
             "type": "leave",
-            "unread": is_unread(l.applied_on),
+            "unread": is_unread(event_dt),
             "link": "/my-leaves"
         })
 
     # 2. FOR ALL USERS (especially Students): ODs applied by user
-    user_ods = OD.query.filter_by(requested_by=current_user.id).order_by(OD.applied_on.desc()).limit(15).all()
+    user_ods = (
+        OD.query.filter_by(requested_by=current_user.id)
+        .order_by(func.coalesce(OD.reviewed_on, OD.applied_on).desc())
+        .limit(15)
+        .all()
+    )
     for o in user_ods:
         status_text = "approved" if o.status == RequestStatus.APPROVED.value else "rejected" if o.status == RequestStatus.REJECTED.value else f"status updated to {o.status}"
+        event_dt = max(o.reviewed_on, o.applied_on) if (o.reviewed_on and o.applied_on) else (o.reviewed_on or o.applied_on)
 
         notifications.append({
             "id": f"od-{o.id}",
             "title": f"OD Request #{o.id} ({o.status})",
             "message": f"Your OD request for {o.event_date.strftime('%Y-%m-%d')} has been {status_text}.",
-            "time": o.applied_on.strftime("%Y-%m-%d %H:%M"),
+            "time": event_dt.strftime("%Y-%m-%d %H:%M"),
             "type": "od",
-            "unread": is_unread(o.applied_on),
+            "unread": is_unread(event_dt),
             "link": "/my-ods"
         })
 

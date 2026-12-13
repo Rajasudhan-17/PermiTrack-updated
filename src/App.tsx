@@ -28,7 +28,7 @@ const FacultyDashboard = lazyNamed(() => import('./pages/FacultyDashboard'), 'Fa
 const MentorDashboard = lazyNamed(() => import('./pages/MentorDashboard'), 'MentorDashboard');
 const HodDashboard = lazyNamed(() => import('./pages/HodDashboard'), 'HodDashboard');
 
-type RoleType = 'student' | 'faculty' | 'mentor' | 'hod' | 'admin';
+type RoleType = 'student' | 'faculty' | 'mentor' | 'hod' | 'event_coordinator' | 'admin';
 
 export function App() {
   const [currentPath, setCurrentPath] = useState<string>(window.location.pathname || '/');
@@ -216,6 +216,9 @@ export function App() {
         }
         if (userRole === 'hod') {
           return <HodDashboard onNavigate={navigate} />;
+        }
+        if (userRole === 'event_coordinator') {
+          return <PendingApprovalsPage initialTab="ods" />;
         }
         return (
           <StudentDashboard

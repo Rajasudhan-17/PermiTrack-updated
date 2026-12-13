@@ -6,9 +6,11 @@ import { NotificationMenu } from '../components/layout/NotificationMenu';
 import { ErrorBoundary } from '../components/ui/ErrorBoundary';
 import { StudentsListPage } from '../pages/StudentsListPage';
 import { LoginPage } from '../pages/LoginPage';
-import { notificationsApi } from '../api/profile';
+import { notificationsApi, profileApi } from '../api/profile';
 import { studentsApi } from '../api/students';
 import { authApi } from '../api/auth';
+import { leavesApi } from '../api/leaves';
+import { App } from '../App';
 
 afterEach(() => {
   cleanup();
@@ -139,5 +141,33 @@ describe('PermiTrack frontend hardening smoke suite', () => {
       expect(screen.getByText('Invalid credentials')).toBeTruthy();
     });
     expect(loginSpy).toHaveBeenCalledWith('student1', 'wrongpass');
+  });
+
+  it('routes authenticated event_coordinator on / to PendingApprovalsPage instead of StudentDashboard', async () => {
+    localStorage.setItem('permitrack_api_token', 'ec-smoke-token');
+    window.history.pushState({}, '', '/');
+
+    vi.spyOn(profileApi, 'getProfile').mockResolvedValue({
+      id: 77,
+      username: 'ec_user',
+      full_name: 'Event Coordinator',
+      email: 'ec@example.com',
+      role: 'event_coordinator',
+    });
+    vi.spyOn(notificationsApi, 'getNotifications').mockResolvedValue([]);
+    const pendingSpy = vi.spyOn(leavesApi, 'getPendingQueue').mockResolvedValue({
+      pending_leaves: [],
+      pending_ods: [],
+    });
+    const dashboardSpy = vi.spyOn(leavesApi, 'getDashboard').mockResolvedValue({} as any);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Pending Workflow Approvals')).toBeTruthy();
+    });
+    expect(pendingSpy).toHaveBeenCalled();
+    expect(dashboardSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Apply for Leave/i)).toBeNull();
   });
 });
