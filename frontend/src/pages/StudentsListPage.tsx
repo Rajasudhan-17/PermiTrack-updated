@@ -24,70 +24,65 @@ import {
   ProgressRing,
   StatCard,
   EmptyState,
-  LoadingState
+  LoadingState,
+  PaginationBar
 } from '../components/ui';
-import { studentsApi, StudentRosterItem, StudentDetailPayload } from '../api/students';
+import { studentsApi, StudentRosterItem, PaginationMeta } from '../api/students';
 import { StudentDetailModal } from '../components/StudentDetailModal';
 
 export const StudentsListPage: React.FC = () => {
   const [students, setStudents] = useState<StudentRosterItem[]>([]);
+  const [pagination, setPagination] = useState<PaginationMeta>({ page: 1, per_page: 25, total: 0, pages: 1 });
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Selected student for modal detail view
   const [selectedStudentId, setSelectedStudentId] = useState<number | null>(null);
-  const [detailData, setDetailData] = useState<StudentDetailPayload | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'attendance' | 'leaves' | 'ods'>('attendance');
 
-  const loadStudents = async () => {
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setDebouncedSearch(searchQuery.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const loadStudents = async (targetPage = page, search = debouncedSearch, signal?: AbortSignal) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await studentsApi.getStudents();
-      setStudents(data || []);
+      const res = await studentsApi.getStudentsPage(
+        { page: targetPage, per_page: 25, search },
+        signal
+      );
+      setStudents(res.items || []);
+      setPagination(res.pagination || { page: targetPage, per_page: 25, total: res.items?.length || 0, pages: 1 });
     } catch (err: any) {
+      if (err?.name === 'AbortError' || signal?.aborted) return;
       setErrorMsg(err.message || 'Failed to fetch students list.');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadStudents();
-  }, []);
+    const controller = new AbortController();
+    void loadStudents(page, debouncedSearch, controller.signal);
+    return () => controller.abort();
+  }, [page, debouncedSearch]);
 
-  const openStudentDetail = async (studentId: number) => {
+  const openStudentDetail = (studentId: number) => {
     setSelectedStudentId(studentId);
-    setDetailLoading(true);
-    setActiveTab('attendance');
-    try {
-      const detail = await studentsApi.getStudentDetail(studentId);
-      setDetailData(detail);
-    } catch (err: any) {
-      alert(err.message || 'Failed to load student details.');
-    } finally {
-      setDetailLoading(false);
-    }
   };
 
   const closeDetailModal = () => {
     setSelectedStudentId(null);
-    setDetailData(null);
   };
 
-  const filteredStudents = students.filter((s) => {
-    const q = searchQuery.toLowerCase().trim();
-    if (!q) return true;
-    return (
-      s.full_name.toLowerCase().includes(q) ||
-      s.register_number.toLowerCase().includes(q) ||
-      s.email.toLowerCase().includes(q) ||
-      s.department.toLowerCase().includes(q) ||
-      s.class_group.toLowerCase().includes(q)
-    );
-  });
+  const filteredStudents = students;
 
   return (
     <div className="space-y-6">
@@ -95,7 +90,7 @@ export const StudentsListPage: React.FC = () => {
       <PageHeader
         title="Student Roster & Attendance Directory"
         subtitle="View assigned students, monitor attendance percentages, and review complete leave & OD histories."
-        badge={<Badge variant="primary">{`${students.length} Total Students`}</Badge>}
+        badge={<Badge variant="primary">{`${pagination.total} Total Students`}</Badge>}
       />
 
       {/* Filter / Search Bar */}
@@ -112,7 +107,7 @@ export const StudentsListPage: React.FC = () => {
             />
           </div>
           <div className="text-xs text-text-muted shrink-0 font-medium">
-            Showing {filteredStudents.length} of {students.length} students
+            Showing {filteredStudents.length} of {pagination.total} students
           </div>
         </div>
       </Card>
@@ -127,7 +122,7 @@ export const StudentsListPage: React.FC = () => {
           <div className="p-8 text-center text-sm text-danger space-y-2">
             <AlertCircle className="w-8 h-8 text-danger mx-auto" />
             <p className="font-semibold">{errorMsg}</p>
-            <Button variant="outline" size="sm" onClick={loadStudents}>Retry</Button>
+            <Button variant="outline" size="sm" onClick={() => void loadStudents(page, debouncedSearch)}>Retry</Button>
           </div>
         ) : filteredStudents.length === 0 ? (
           <div className="p-12">
@@ -223,6 +218,14 @@ export const StudentsListPage: React.FC = () => {
             </table>
           </div>
         )}
+        <PaginationBar
+          page={pagination.page}
+          pages={pagination.pages}
+          total={pagination.total}
+          itemCount={students.length}
+          label="students"
+          onPageChange={setPage}
+        />
       </Card>
 
       {/* STUDENT DETAIL MODAL */}

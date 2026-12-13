@@ -60,6 +60,47 @@ def hash_token(token_str):
     return hashlib.sha256(token_str.encode("utf-8")).hexdigest()
 
 
+def _parse_pagination_params():
+    page = request.args.get("page", type=int)
+    per_page = request.args.get("per_page", type=int)
+    search = (request.args.get("search") or "").strip()
+    is_paginated = page is not None or per_page is not None
+    if is_paginated:
+        page = max(1, page or 1)
+        per_page = min(max(1, per_page or 25), 100)
+    return is_paginated, page, per_page, search
+
+
+def _paginate_query(query, *, is_paginated, page, per_page):
+    if not is_paginated:
+        rows = query.all()
+        return rows, len(rows)
+    total = int(query.order_by(None).count() or 0)
+    rows = query.limit(per_page).offset((page - 1) * per_page).all()
+    return rows, total
+
+
+def _paginated_json(items, total, *, is_paginated, page, per_page, extra_headers=None):
+    if not is_paginated:
+        res = jsonify(items)
+    else:
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        res = jsonify({
+            "items": items,
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total": total,
+                "pages": total_pages,
+            },
+        })
+    res.headers["X-Total-Count"] = str(total)
+    if extra_headers:
+        for key, value in extra_headers.items():
+            res.headers[key] = value
+    return res
+
+
 def _resolve_user_from_token(token):
     """Resolve an active, unblocked user from a raw API token via APIToken records."""
     if not token:
@@ -466,12 +507,25 @@ def api_students(current_user):
     if current_user.role not in (Role.FACULTY.value, Role.MENTOR.value, Role.HOD.value, Role.ADMIN.value):
         return jsonify({"message": "You are not authorized to view the students list."}), 403
 
+    is_paginated, page, per_page, search = _parse_pagination_params()
     student_query_options = (joinedload(User.department), joinedload(User.class_group))
     student_order = (User.register_number.asc(), User.full_name.asc(), User.username.asc())
-    students = (
-        scoped_students_query(current_user, query_options=student_query_options)
-        .order_by(*student_order)
-        .all()
+    query = scoped_students_query(current_user, query_options=student_query_options)
+    if search:
+        pattern = f"%{search}%"
+        query = query.filter(
+            or_(
+                User.full_name.ilike(pattern),
+                User.username.ilike(pattern),
+                User.register_number.ilike(pattern),
+                User.email.ilike(pattern),
+            )
+        )
+    students, total = _paginate_query(
+        query.order_by(*student_order),
+        is_paginated=is_paginated,
+        page=page,
+        per_page=per_page,
     )
 
     student_ids = [s.id for s in students]
@@ -542,9 +596,14 @@ def api_students(current_user):
             }
         )
 
-    res = jsonify(result)
-    res.headers["Cache-Control"] = "private, max-age=10"
-    return res
+    return _paginated_json(
+        result,
+        total,
+        is_paginated=is_paginated,
+        page=page,
+        per_page=per_page,
+        extra_headers={"Cache-Control": "private, max-age=10"},
+    )
 
 
 @bp.route("/students/<int:student_id>/detail", methods=["GET"])
@@ -1458,8 +1517,9 @@ def api_admin_stats(current_user):
 @bp.route("/admin/users", methods=["GET"])
 @admin_token_required
 def api_admin_get_users(current_user):
-    role_filter = request.args.get("role", "").strip()
+    role_filter = request.args.get("role", "").strip().lower()
     dept_id = request.args.get("department_id", type=int)
+    is_paginated, page, per_page, search = _parse_pagination_params()
 
     query = User.query.options(
         joinedload(User.department),
@@ -1467,11 +1527,26 @@ def api_admin_get_users(current_user):
         joinedload(User.mentor),
     )
     if role_filter:
-        query = query.filter(User.role == role_filter)
+        query = query.filter(User._role == role_filter)
     if dept_id:
         query = query.filter(User.department_id == dept_id)
+    if search:
+        pattern = f"%{search}%"
+        query = query.filter(
+            or_(
+                User.full_name.ilike(pattern),
+                User.username.ilike(pattern),
+                User.email.ilike(pattern),
+                User.register_number.ilike(pattern),
+            )
+        )
 
-    users = query.order_by(User.role.asc(), User.full_name.asc(), User.username.asc()).all()
+    users, total = _paginate_query(
+        query.order_by(User._role.asc(), User.full_name.asc(), User.username.asc()),
+        is_paginated=is_paginated,
+        page=page,
+        per_page=per_page,
+    )
     user_list = []
     for u in users:
         dept_name = u.department.name if u.department else "N/A"
@@ -1493,7 +1568,7 @@ def api_admin_get_users(current_user):
             "register_number": u.register_number,
             "is_blocked": u.is_blocked,
         })
-    return jsonify(user_list)
+    return _paginated_json(user_list, total, is_paginated=is_paginated, page=page, per_page=per_page)
 
 
 @bp.route("/admin/users", methods=["POST"])
@@ -1756,7 +1831,26 @@ def api_admin_assign_mentor(current_user):
 @bp.route("/admin/all-leaves", methods=["GET"])
 @admin_token_required
 def api_admin_all_leaves(current_user):
-    leaves = Leave.query.options(joinedload(Leave.requester)).order_by(Leave.applied_on.desc()).all()
+    is_paginated, page, per_page, search = _parse_pagination_params()
+    status_filter = request.args.get("status", "").strip().upper()
+    query = Leave.query.options(joinedload(Leave.requester))
+    if status_filter:
+        query = query.filter(Leave.status == status_filter)
+    if search:
+        pattern = f"%{search}%"
+        query = query.join(User, User.id == Leave.requested_by).filter(
+            or_(
+                Leave.reason.ilike(pattern),
+                User.full_name.ilike(pattern),
+                User.username.ilike(pattern),
+            )
+        )
+    leaves, total = _paginate_query(
+        query.order_by(Leave.applied_on.desc()),
+        is_paginated=is_paginated,
+        page=page,
+        per_page=per_page,
+    )
     result = []
     for l in leaves:
         result.append({
@@ -1769,7 +1863,7 @@ def api_admin_all_leaves(current_user):
             "status": l.status,
             "applied_on": l.applied_on.strftime("%Y-%m-%d %H:%M"),
         })
-    return jsonify(result)
+    return _paginated_json(result, total, is_paginated=is_paginated, page=page, per_page=per_page)
 
 
 @bp.route("/admin/clear-all-leaves", methods=["POST"])
@@ -1785,7 +1879,26 @@ def api_admin_clear_all_leaves(current_user):
 @bp.route("/admin/all-ods", methods=["GET"])
 @admin_token_required
 def api_admin_all_ods(current_user):
-    ods = OD.query.options(joinedload(OD.requester)).order_by(OD.applied_on.desc()).all()
+    is_paginated, page, per_page, search = _parse_pagination_params()
+    status_filter = request.args.get("status", "").strip().upper()
+    query = OD.query.options(joinedload(OD.requester))
+    if status_filter:
+        query = query.filter(OD.status == status_filter)
+    if search:
+        pattern = f"%{search}%"
+        query = query.join(User, User.id == OD.requested_by).filter(
+            or_(
+                OD.reason.ilike(pattern),
+                User.full_name.ilike(pattern),
+                User.username.ilike(pattern),
+            )
+        )
+    ods, total = _paginate_query(
+        query.order_by(OD.applied_on.desc()),
+        is_paginated=is_paginated,
+        page=page,
+        per_page=per_page,
+    )
     result = []
     for o in ods:
         result.append({
@@ -1796,7 +1909,41 @@ def api_admin_all_ods(current_user):
             "status": o.status,
             "applied_on": o.applied_on.strftime("%Y-%m-%d %H:%M"),
         })
-    return jsonify(result)
+    return _paginated_json(result, total, is_paginated=is_paginated, page=page, per_page=per_page)
+
+
+@bp.route("/admin/reports", methods=["GET"])
+@admin_token_required
+def api_admin_reports(current_user):
+    from flask import Response
+    from ..services.reports import (
+        build_report_filters,
+        csv_response_content,
+        pdf_response_content,
+        query_report_rows,
+    )
+
+    export_format = (request.args.get("format") or "csv").strip().lower()
+    if export_format not in ("csv", "pdf"):
+        return jsonify({"message": "Unsupported format. Use 'csv' or 'pdf'."}), 400
+
+    filters = build_report_filters(request.args)
+    rows = query_report_rows(filters)
+    if export_format == "pdf":
+        return Response(
+            pdf_response_content(rows, filters),
+            mimetype="application/pdf",
+            headers={
+                "Content-Disposition": f"attachment; filename={filters['request_type']}_report.pdf"
+            },
+        )
+    return Response(
+        csv_response_content(rows, filters),
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": f"attachment; filename={filters['request_type']}_report.csv"
+        },
+    )
 
 
 @bp.route("/admin/clear-all-ods", methods=["POST"])

@@ -61,7 +61,29 @@ export interface StudentDetailPayload {
   }>;
 }
 
+export interface PaginationMeta {
+  page: number;
+  per_page: number;
+  total: number;
+  pages: number;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  pagination: PaginationMeta;
+}
+
 export const studentsApi = {
   getStudents: () => client.get<StudentRosterItem[]>('/students'),
-  getStudentDetail: (studentId: number) => client.get<StudentDetailPayload>(`/students/${studentId}/detail`),
+  getStudentsPage: (params: { page?: number; per_page?: number; search?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    qs.set('page', String(params.page || 1));
+    qs.set('per_page', String(params.per_page || 25));
+    if (params.search && params.search.trim()) {
+      qs.set('search', params.search.trim());
+    }
+    return client.get<PaginatedResponse<StudentRosterItem>>(`/students?${qs.toString()}`, undefined, signal);
+  },
+  getStudentDetail: (studentId: number, signal?: AbortSignal) =>
+    client.get<StudentDetailPayload>(`/students/${studentId}/detail`, undefined, signal),
 };

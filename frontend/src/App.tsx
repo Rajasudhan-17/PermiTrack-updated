@@ -1,28 +1,32 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, useState, useEffect } from 'react';
 import { AppShell } from './components/layout';
 import { Alert, Button, Card } from './components/ui';
-import { ShieldAlert, LogOut, Loader2 } from 'lucide-react';
+import { ShieldAlert, Loader2 } from 'lucide-react';
 import { authApi } from './api/auth';
 import { getApiToken, clearApiToken } from './api/client';
 import { profileApi, ProfileData } from './api/profile';
-import {
-  LoginPage,
-  StudentDashboard,
-  MyLeavesPage,
-  ApplyLeavePage,
-  MyOdsPage,
-  ApplyOdPage,
-  AttendancePage,
-  FacultyAttendancePage,
-  ProfilePage,
-  NotificationsPage,
-  PendingApprovalsPage,
-  AdminPage,
-  StudentsListPage,
-  FacultyDashboard,
-  MentorDashboard,
-  HodDashboard
-} from './pages';
+import { NotificationsProvider } from './context/NotificationsContext';
+import { LoginPage } from './pages/LoginPage';
+
+const lazyNamed = <T extends Record<string, React.ComponentType<any>>, K extends keyof T>(
+  loader: () => Promise<T>,
+  exportName: K
+) => React.lazy(() => loader().then((m) => ({ default: m[exportName] })));
+
+const StudentDashboard = lazyNamed(() => import('./pages/StudentDashboard'), 'StudentDashboard');
+const MyLeavesPage = lazyNamed(() => import('./pages/MyLeavesPage'), 'MyLeavesPage');
+const ApplyLeavePage = lazyNamed(() => import('./pages/ApplyLeavePage'), 'ApplyLeavePage');
+const MyOdsPage = lazyNamed(() => import('./pages/MyOdsPage'), 'MyOdsPage');
+const ApplyOdPage = lazyNamed(() => import('./pages/ApplyOdPage'), 'ApplyOdPage');
+const FacultyAttendancePage = lazyNamed(() => import('./pages/FacultyAttendancePage'), 'FacultyAttendancePage');
+const ProfilePage = lazyNamed(() => import('./pages/ProfilePage'), 'ProfilePage');
+const NotificationsPage = lazyNamed(() => import('./pages/NotificationsPage'), 'NotificationsPage');
+const PendingApprovalsPage = lazyNamed(() => import('./pages/PendingApprovalsPage'), 'PendingApprovalsPage');
+const AdminPage = lazyNamed(() => import('./pages/AdminPage'), 'AdminPage');
+const StudentsListPage = lazyNamed(() => import('./pages/StudentsListPage'), 'StudentsListPage');
+const FacultyDashboard = lazyNamed(() => import('./pages/FacultyDashboard'), 'FacultyDashboard');
+const MentorDashboard = lazyNamed(() => import('./pages/MentorDashboard'), 'MentorDashboard');
+const HodDashboard = lazyNamed(() => import('./pages/HodDashboard'), 'HodDashboard');
 
 type RoleType = 'student' | 'faculty' | 'mentor' | 'hod' | 'admin';
 
@@ -215,6 +219,7 @@ export function App() {
         }
         return (
           <StudentDashboard
+            userProfile={userProfile}
             onApplyLeave={() => navigate('/my-leaves')}
             onApplyOd={() => navigate('/my-ods')}
           />
@@ -238,17 +243,30 @@ export function App() {
   }
 
   return (
-    <AppShell
-      userRole={userRole}
-      userName={userProfile?.full_name || userProfile?.username || 'User'}
-      userEmail={userProfile?.email || `${userProfile?.username || 'user'}@permitrack.edu`}
-      currentPath={currentPath}
-      onSwitchRole={handleRoleSwitch}
-      onLogout={handleLogout}
-      onNavigate={navigate}
-    >
-      {renderContent()}
-    </AppShell>
+    <NotificationsProvider enabled={isAuthenticated} authKey={`${userProfile?.id || 0}:${userRole}`}>
+      <AppShell
+        userRole={userRole}
+        userName={userProfile?.full_name || userProfile?.username || 'User'}
+        userEmail={userProfile?.email || `${userProfile?.username || 'user'}@permitrack.edu`}
+        currentPath={currentPath}
+        onSwitchRole={handleRoleSwitch}
+        onLogout={handleLogout}
+        onNavigate={navigate}
+      >
+        <Suspense
+          fallback={
+            <div className="min-h-[40vh] flex items-center justify-center">
+              <div className="text-center space-y-2">
+                <Loader2 className="w-8 h-8 text-primary animate-spin mx-auto" />
+                <p className="text-xs text-text-muted font-medium">Loading view...</p>
+              </div>
+            </div>
+          }
+        >
+          {renderContent()}
+        </Suspense>
+      </AppShell>
+    </NotificationsProvider>
   );
 }
 

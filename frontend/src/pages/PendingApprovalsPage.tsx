@@ -11,7 +11,7 @@ import {
   Textarea,
   Toast
 } from '../components/ui';
-import { getAuthenticatedUrl } from '../api/client';
+import { openProtectedFile } from '../api/client';
 import { leavesApi } from '../api/leaves';
 import { odApi } from '../api/od';
 import { StudentDetailModal } from '../components/StudentDetailModal';
@@ -236,7 +236,11 @@ export const PendingApprovalsPage: React.FC<PendingApprovalsPageProps> = ({ init
                     variant="outline"
                     size="sm"
                     icon={<FileText className="w-4 h-4 text-info" />}
-                    onClick={() => window.open(getAuthenticatedUrl(item.proofUrl!), '_blank')}
+                    onClick={() =>
+                      void openProtectedFile(item.proofUrl!).catch((err) =>
+                        alert(err.message || 'Unable to open proof document')
+                      )
+                    }
                   >
                     View Proof Document
                   </Button>

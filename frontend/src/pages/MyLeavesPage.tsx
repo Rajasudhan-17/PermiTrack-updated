@@ -13,7 +13,7 @@ import {
   Toast,
   FileUpload
 } from '../components/ui';
-import { getAuthenticatedUrl } from '../api/client';
+import { openProtectedFile } from '../api/client';
 import { leavesApi, LeaveApiItem } from '../api/leaves';
 
 export interface LeaveRecord {
@@ -262,15 +262,18 @@ export const MyLeavesPage: React.FC<{
             {selectedLeave.hasProof ? (
               <div>
                 <span className="text-text-muted block text-xs font-medium mb-1">Supporting Proof Document:</span>
-                <a
-                  href={getAuthenticatedUrl(selectedLeave.proofUrl || `/api/v1/leaves/${selectedLeave.numericId}/proof`)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-3 py-2 bg-primary/10 text-primary border border-primary/30 rounded-lg text-xs font-medium hover:bg-primary/20 transition-colors"
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={<FileText className="w-4 h-4 text-primary" />}
+                  onClick={() =>
+                    void openProtectedFile(
+                      selectedLeave.proofUrl || `/api/v1/leaves/${selectedLeave.numericId}/proof`
+                    ).catch((err) => alert(err.message || 'Unable to open proof document'))
+                  }
                 >
-                  <FileText className="w-4 h-4" />
                   View Attached Proof Document
-                </a>
+                </Button>
               </div>
             ) : (
               <div>

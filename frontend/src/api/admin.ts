@@ -1,4 +1,5 @@
-import { client } from './client';
+import { client, downloadProtectedFile } from './client';
+import type { PaginatedResponse } from './students';
 
 export interface AdminStats {
   total_users: number;
@@ -88,6 +89,15 @@ export const adminApi = {
     return client.get<AdminUser[]>(`/admin/users${query}`);
   },
 
+  getUsersPage: (params: { page?: number; per_page?: number; role?: string; search?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    qs.set('page', String(params.page || 1));
+    qs.set('per_page', String(params.per_page || 25));
+    if (params.role) qs.set('role', params.role);
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    return client.get<PaginatedResponse<AdminUser>>(`/admin/users?${qs.toString()}`, undefined, signal);
+  },
+
   createUser: (payload: {
     full_name: string;
     username: string;
@@ -126,6 +136,15 @@ export const adminApi = {
 
   getAllLeaves: () => client.get<SystemLeave[]>('/admin/all-leaves'),
 
+  getAllLeavesPage: (params: { page?: number; per_page?: number; search?: string; status?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    qs.set('page', String(params.page || 1));
+    qs.set('per_page', String(params.per_page || 25));
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params.status) qs.set('status', params.status);
+    return client.get<PaginatedResponse<SystemLeave>>(`/admin/all-leaves?${qs.toString()}`, undefined, signal);
+  },
+
   clearAllLeaves: () => client.post<{ message: string }>('/admin/clear-all-leaves'),
 
   reviewLeaveOverride: (leaveId: number, action: 'APPROVE' | 'REJECT', comment?: string) =>
@@ -133,11 +152,23 @@ export const adminApi = {
 
   getAllOds: () => client.get<SystemOD[]>('/admin/all-ods'),
 
+  getAllOdsPage: (params: { page?: number; per_page?: number; search?: string; status?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    qs.set('page', String(params.page || 1));
+    qs.set('per_page', String(params.per_page || 25));
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params.status) qs.set('status', params.status);
+    return client.get<PaginatedResponse<SystemOD>>(`/admin/all-ods?${qs.toString()}`, undefined, signal);
+  },
+
   clearAllOds: () => client.post<{ message: string }>('/admin/clear-all-ods'),
 
   reviewOdOverride: (odId: number, action: 'APPROVE' | 'REJECT', comment?: string) =>
     client.post<{ message: string }>(`/admin/ods/${odId}/review`, { action, comment }),
 
   getAuditLogs: () => client.get<AuditLogItem[]>('/admin/audit-logs'),
+
+  downloadReport: (format: 'csv' | 'pdf', requestType: 'leave' | 'od' = 'leave') =>
+    downloadProtectedFile(`/admin/reports?format=${format}&request_type=${requestType}`, `${requestType}_report.${format}`),
 };
 

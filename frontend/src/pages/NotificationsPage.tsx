@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Bell, Clock, CheckCircle2, AlertCircle, FileText, Check } from 'lucide-react';
 import { Card, PageHeader, Badge, Button, EmptyState } from '../components/ui';
 import { notificationsApi } from '../api/profile';
+import { useNotifications } from '../context/NotificationsContext';
 
 export interface NotificationItem {
   id: string;
@@ -17,8 +18,25 @@ export const NotificationsPage: React.FC = () => {
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const shared = useNotifications();
 
-  const fetchNotifications = () => {
+  useEffect(() => {
+    if (shared) {
+      setNotifications(
+        shared.notifications.map((item) => ({
+          id: String(item.id),
+          title: item.title,
+          message: item.message,
+          timestamp: item.time,
+          type: (item.type as any) || 'system',
+          unread: item.unread,
+          link: item.link,
+        }))
+      );
+      setLoading(shared.loading);
+      return;
+    }
+
     setLoading(true);
     notificationsApi.getNotifications()
       .then((data) => {
@@ -35,15 +53,15 @@ export const NotificationsPage: React.FC = () => {
       })
       .catch((err) => console.error('Failed to load notifications:', err))
       .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    fetchNotifications();
-  }, []);
+  }, [shared]);
 
   const filteredNotifications = notifications.filter((n) => filter === 'all' || n.unread);
 
   const markAllAsRead = async () => {
+    if (shared) {
+      await shared.markAllAsRead();
+      return;
+    }
     try {
       await notificationsApi.markAllAsRead();
       setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));

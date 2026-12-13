@@ -20,22 +20,6 @@ export const getApiToken = (): string | null => {
   return localStorage.getItem('permitrack_api_token');
 };
 
-export const getAuthenticatedUrl = (url: string): string => {
-  const token = getApiToken();
-  let fullUrl = url;
-  if (!url.startsWith('http')) {
-    if (url.startsWith('/api/v1')) {
-      const originBase = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
-      fullUrl = originBase ? `${originBase}${url}` : url;
-    } else {
-      fullUrl = `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
-    }
-  }
-  if (!token) return fullUrl;
-  const separator = fullUrl.includes('?') ? '&' : '?';
-  return `${fullUrl}${separator}token=${encodeURIComponent(token)}`;
-};
-
 export const setApiToken = (token: string): void => {
   localStorage.setItem('permitrack_api_token', token);
 };
@@ -57,25 +41,7 @@ export const clearActiveRole = (): void => {
   localStorage.removeItem('permitrack_active_role');
 };
 
-export async function request<T>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const token = getApiToken();
-  const activeRole = getActiveRole();
-  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
-  const headers: Record<string, string> = {
-    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-    ...(options.headers as Record<string, string>),
-  };
-
-  if (token) {
-    headers['X-API-Token'] = token;
-  }
-  if (activeRole) {
-    headers['X-Active-Role'] = activeRole;
-  }
-
+function buildApiUrl(endpoint: string): string {
   let url: string;
   if (endpoint.startsWith('http')) {
     url = endpoint;
@@ -87,10 +53,35 @@ export async function request<T>(
       url = `${API_BASE_URL}${cleanEndpoint}`;
     }
   }
-
   if (typeof window !== 'undefined' && window.location.protocol === 'https:' && url.startsWith('http://')) {
     url = url.replace('http://', 'https://');
   }
+  return url;
+}
+
+function buildAuthHeaders(extraHeaders?: Record<string, string>, isFormData = false): Record<string, string> {
+  const token = getApiToken();
+  const activeRole = getActiveRole();
+  const headers: Record<string, string> = {
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...extraHeaders,
+  };
+  if (token) {
+    headers['X-API-Token'] = token;
+  }
+  if (activeRole) {
+    headers['X-Active-Role'] = activeRole;
+  }
+  return headers;
+}
+
+export async function request<T>(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const headers = buildAuthHeaders(options.headers as Record<string, string> | undefined, isFormData);
+  const url = buildApiUrl(endpoint);
 
   try {
     const response = await fetch(url, {
@@ -127,9 +118,44 @@ export async function request<T>(
   }
 }
 
+export async function fetchProtectedBlob(endpoint: string): Promise<Blob> {
+  const response = await fetch(buildApiUrl(endpoint), {
+    method: 'GET',
+    headers: buildAuthHeaders({}, true),
+  });
+  if (response.status === 401) {
+    clearApiToken();
+    throw new ApiError(401, 'Session expired. Please log in again.');
+  }
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new ApiError(response.status, errData.message || `Download failed (${response.status})`);
+  }
+  return response.blob();
+}
+
+export async function openProtectedFile(endpoint: string): Promise<void> {
+  const blob = await fetchProtectedBlob(endpoint);
+  const objectUrl = URL.createObjectURL(blob);
+  window.open(objectUrl, '_blank', 'noopener,noreferrer');
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
+export async function downloadProtectedFile(endpoint: string, filename: string): Promise<void> {
+  const blob = await fetchProtectedBlob(endpoint);
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
 export const client = {
-  get: <T>(endpoint: string, headers?: Record<string, string>) =>
-    request<T>(endpoint, { method: 'GET', headers }),
+  get: <T>(endpoint: string, headers?: Record<string, string>, signal?: AbortSignal) =>
+    request<T>(endpoint, { method: 'GET', headers, signal }),
 
   post: <T>(endpoint: string, body?: any, headers?: Record<string, string>) =>
     request<T>(endpoint, {

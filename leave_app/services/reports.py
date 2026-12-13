@@ -89,6 +89,13 @@ def query_report_rows(filters):
     return query.order_by(OD.applied_on.desc()).all()
 
 
+def _csv_safe(value):
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
+
+
 def csv_response_content(rows, filters):
     output = io.StringIO()
     writer = csv.writer(output)
@@ -118,12 +125,12 @@ def csv_response_content(rows, filters):
             writer.writerow(
                 [
                     leave.id,
-                    leave.requester.full_name or leave.requester.username,
-                    leave.requester.department.name if leave.requester and leave.requester.department else "-",
-                    class_label,
+                    _csv_safe(leave.requester.full_name or leave.requester.username),
+                    _csv_safe(leave.requester.department.name if leave.requester and leave.requester.department else "-"),
+                    _csv_safe(class_label),
                     leave.start_date.isoformat(),
                     leave.end_date.isoformat(),
-                    leave.reason,
+                    _csv_safe(leave.reason),
                     leave.status,
                     "Yes" if leave.is_emergency else "No",
                     "Yes" if leave.proof_filename else "No",
@@ -153,11 +160,11 @@ def csv_response_content(rows, filters):
             writer.writerow(
                 [
                     od.id,
-                    od.requester.full_name or od.requester.username,
-                    od.requester.department.name if od.requester and od.requester.department else "-",
-                    class_label,
+                    _csv_safe(od.requester.full_name or od.requester.username),
+                    _csv_safe(od.requester.department.name if od.requester and od.requester.department else "-"),
+                    _csv_safe(class_label),
                     od.event_date.isoformat(),
-                    od.reason,
+                    _csv_safe(od.reason),
                     od.status,
                     "Yes" if od.proof_filename else "No",
                     od.applied_on.strftime("%Y-%m-%d %H:%M"),

@@ -89,12 +89,13 @@ export interface StudentDashboardProps {
   activityData?: ActivityFeedItem[];
   onApplyLeave?: () => void;
   onApplyOd?: () => void;
+  userProfile?: ProfileData | null;
 }
 
-import { profileApi } from '../api/profile';
+import { profileApi, ProfileData } from '../api/profile';
 import { leavesApi } from '../api/leaves';
 import { odApi } from '../api/od';
-import { notificationsApi } from '../api/profile';
+import { useNotifications } from '../context/NotificationsContext';
 
 export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
   const [userState, setUserState] = useState({
@@ -138,18 +139,50 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
   const [leaveEndDate, setLeaveEndDate] = useState('');
   const [leaveReason, setLeaveReason] = useState('');
   const [leaveCategory, setLeaveCategory] = useState('casual');
-  
+  const [leaveProofFile, setLeaveProofFile] = useState<File | null>(null);
+
   const [odTitle, setOdTitle] = useState('');
   const [odDate, setOdDate] = useState('');
   const [odPurpose, setOdPurpose] = useState('');
+  const [odProofFile, setOdProofFile] = useState<File | null>(null);
+  const sharedNotifications = useNotifications();
+
+  const applyProfile = (profileData: ProfileData | null | undefined) => {
+    if (!profileData) return;
+    setUserState({
+      name: profileData.full_name || profileData.username,
+      email: profileData.email,
+      rollNumber: profileData.roll_number || profileData.username,
+      department: profileData.department || 'Academic Department',
+      semester: 'Semester 6',
+    });
+  };
+
+  useEffect(() => {
+    if (props.userProfile) {
+      applyProfile(props.userProfile);
+    }
+  }, [props.userProfile]);
+
+  useEffect(() => {
+    if (sharedNotifications) {
+      setActivity(
+        sharedNotifications.notifications.map((n, idx) => ({
+          id: n.id || idx,
+          title: n.title,
+          timestamp: n.time,
+          type: n.type === 'leave' ? 'leave_approved' : 'od_submitted',
+        }))
+      );
+    }
+  }, [sharedNotifications]);
 
   const loadDashboardData = async () => {
     try {
-      const [profileData, leavesData, odsData, notifData, dashboardData] = await Promise.all([
-        profileApi.getProfile().catch(() => null),
+      const [profileData, leavesData, odsData, dashboardData] = await Promise.all([
+        props.userProfile ? Promise.resolve(props.userProfile) : profileApi.getProfile().catch(() => null),
         leavesApi.getLeaves().catch(() => []),
         odApi.getOds().catch(() => []),
-        notificationsApi.getNotifications().catch(() => []),
         leavesApi.getDashboard().catch(() => null),
       ]);
 
@@ -164,15 +197,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
         });
       }
 
-      if (profileData) {
-        setUserState({
-          name: profileData.full_name || profileData.username,
-          email: profileData.email,
-          rollNumber: profileData.roll_number || profileData.username,
-          department: profileData.department || 'Academic Department',
-          semester: 'Semester 6',
-        });
-      }
+      applyProfile(profileData);
 
       let odApp = 0, odPen = 0, odRej = 0;
       const combinedRequests: RequestItem[] = [];
@@ -210,17 +235,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
 
       setRequests(combinedRequests);
       setOdSummary({ approved: odApp, pending: odPen, rejected: odRej });
-
-      if (notifData) {
-        setActivity(
-          notifData.map((n: any, idx: number) => ({
-            id: n.id || idx,
-            title: n.title,
-            timestamp: n.time,
-            type: n.type === 'leave' ? 'leave_approved' : 'od_submitted',
-          }))
-        );
-      }
     } catch (err) {
       console.error('Error loading dashboard data:', err);
     }
@@ -270,14 +284,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
         end_date: leaveEndDate,
         reason: leaveReason,
         is_emergency: leaveCategory === 'emergency',
+        proof: leaveProofFile,
       });
       setApplyLeaveModal(false);
       setToastMessage('Your leave application has been submitted successfully.');
       setLeaveStartDate('');
       setLeaveEndDate('');
       setLeaveReason('');
-      loadDashboardData();
-      if (props.onApplyLeave) props.onApplyLeave();
+      setLeaveProofFile(null);
+      if (props.onApplyLeave) {
+        props.onApplyLeave();
+      } else {
+        void loadDashboardData();
+      }
     } catch (err: any) {
       alert(err.message || 'Failed to submit leave');
     }
@@ -290,14 +309,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
       await odApi.createOd({
         event_date: odDate,
         reason: odTitle ? `${odTitle}: ${odPurpose}` : odPurpose,
+        proof: odProofFile,
       });
       setApplyOdModal(false);
       setToastMessage('Your OD request has been submitted successfully.');
       setOdTitle('');
       setOdDate('');
       setOdPurpose('');
-      loadDashboardData();
-      if (props.onApplyOd) props.onApplyOd();
+      setOdProofFile(null);
+      if (props.onApplyOd) {
+        props.onApplyOd();
+      } else {
+        void loadDashboardData();
+      }
     } catch (err: any) {
       alert(err.message || 'Failed to submit OD');
     }
@@ -617,7 +641,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
             onChange={(e) => setLeaveReason(e.target.value)}
             required
           />
-          <FileUpload label="Upload Proof / Medical Certificate (Optional)" />
+          <FileUpload
+            label="Upload Proof / Medical Certificate (Optional)"
+            onFileSelect={setLeaveProofFile}
+          />
           <div className="flex justify-end gap-3 pt-3 border-t border-border">
             <Button variant="ghost" type="button" onClick={() => setApplyLeaveModal(false)}>Cancel</Button>
             <Button variant="primary" type="submit">Submit Leave Request</Button>
@@ -655,7 +682,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
             onChange={(e) => setOdPurpose(e.target.value)}
             required
           />
-          <FileUpload label="Upload Event Pass / Invitation Letter (Proof)" />
+          <FileUpload
+            label="Upload Event Pass / Invitation Letter (Proof)"
+            onFileSelect={setOdProofFile}
+          />
           <div className="flex justify-end gap-3 pt-3 border-t border-border">
             <Button variant="ghost" type="button" onClick={() => setApplyOdModal(false)}>Cancel</Button>
             <Button variant="primary" type="submit">Submit OD Request</Button>

@@ -25,7 +25,8 @@ import {
   StatCard,
   Modal,
   Toast,
-  Alert
+  Alert,
+  PaginationBar
 } from '../components/ui';
 import {
   adminApi,
@@ -37,6 +38,7 @@ import {
   SystemOD,
   AuditLogItem
 } from '../api/admin';
+import type { PaginationMeta } from '../api/students';
 
 export const AdminPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'users' | 'departments' | 'classes' | 'assignments' | 'leaves' | 'ods' | 'logs'>('users');
@@ -44,17 +46,29 @@ export const AdminPage: React.FC = () => {
   // Data states
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [usersPagination, setUsersPagination] = useState<PaginationMeta>({ page: 1, per_page: 25, total: 0, pages: 1 });
+  const [directoryUsers, setDirectoryUsers] = useState<AdminUser[]>([]);
   const [departments, setDepartments] = useState<AdminDepartment[]>([]);
   const [classes, setClasses] = useState<AdminClassGroup[]>([]);
   const [leaves, setLeaves] = useState<SystemLeave[]>([]);
+  const [leavesPagination, setLeavesPagination] = useState<PaginationMeta>({ page: 1, per_page: 25, total: 0, pages: 1 });
   const [ods, setOds] = useState<SystemOD[]>([]);
+  const [odsPagination, setOdsPagination] = useState<PaginationMeta>({ page: 1, per_page: 25, total: 0, pages: 1 });
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
-  
+
+  // Track lazy-loaded datasets to avoid redundant requests
+  const [loadedDatasets, setLoadedDatasets] = useState<Record<string, boolean>>({});
+
   // Loading & Filter states
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [usersPage, setUsersPage] = useState(1);
+  const [leavesPage, setLeavesPage] = useState(1);
+  const [odsPage, setOdsPage] = useState(1);
   const [roleFilter, setRoleFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -88,43 +102,154 @@ export const AdminPage: React.FC = () => {
   const [assignFacultyForm, setAssignFacultyForm] = useState({ class_group_id: '', faculty_id: '' });
   const [assignMentorForm, setAssignMentorForm] = useState({ student_ids: [] as number[], mentor_id: '' });
 
-  const loadAdminData = async () => {
-    setIsLoading(true);
-    setErrorMsg(null);
-    try {
-      const [sData, uData, dData, cData, lData, oData, logData] = await Promise.all([
-        adminApi.getStats().catch(() => null),
-        adminApi.getUsers().catch(() => []),
-        adminApi.getDepartments().catch(() => []),
-        adminApi.getClasses().catch(() => []),
-        adminApi.getAllLeaves().catch(() => []),
-        adminApi.getAllOds().catch(() => []),
-        adminApi.getAuditLogs().catch(() => [])
-      ]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setUsersPage(1);
+      setDebouncedSearch(searchQuery.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
-      if (sData) setStats(sData);
-      setUsers(uData);
-      setDepartments(dData);
-      setClasses(cData);
-      setLeaves(lData);
-      setOds(oData);
-      setAuditLogs(logData);
+  const markLoaded = (key: string) =>
+    setLoadedDatasets((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+
+  const loadStats = async () => {
+    const sData = await adminApi.getStats().catch(() => null);
+    if (sData) setStats(sData);
+  };
+
+  const loadUsers = async (page = usersPage, role = roleFilter, search = debouncedSearch) => {
+    setIsLoading(true);
+    try {
+      const res = await adminApi.getUsersPage({ page, per_page: 25, role, search });
+      setUsers(res.items || []);
+      setUsersPagination(res.pagination || { page, per_page: 25, total: res.items?.length || 0, pages: 1 });
+      markLoaded('users');
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to load administrative dataset.');
+      setErrorMsg(err.message || 'Failed to load user registry.');
     } finally {
       setIsLoading(false);
     }
   };
 
+  const loadDepartments = async () => {
+    const dData = await adminApi.getDepartments().catch(() => []);
+    setDepartments(dData);
+    markLoaded('departments');
+  };
+
+  const loadClasses = async () => {
+    const cData = await adminApi.getClasses().catch(() => []);
+    setClasses(cData);
+    markLoaded('classes');
+  };
+
+  const loadDirectoryOptions = async () => {
+    const allUsers = await adminApi.getUsers().catch(() => []);
+    setDirectoryUsers(allUsers);
+    markLoaded('directory');
+  };
+
+  const loadLeaves = async (page = leavesPage) => {
+    setIsLoading(true);
+    try {
+      const res = await adminApi.getAllLeavesPage({ page, per_page: 25 });
+      setLeaves(res.items || []);
+      setLeavesPagination(res.pagination || { page, per_page: 25, total: res.items?.length || 0, pages: 1 });
+      markLoaded('leaves');
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to load leaves.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const loadOds = async (page = odsPage) => {
+    setIsLoading(true);
+    try {
+      const res = await adminApi.getAllOdsPage({ page, per_page: 25 });
+      setOds(res.items || []);
+      setOdsPagination(res.pagination || { page, per_page: 25, total: res.items?.length || 0, pages: 1 });
+      markLoaded('ods');
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to load ODs.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const loadAuditLogs = async () => {
+    setIsLoading(true);
+    try {
+      const logs = await adminApi.getAuditLogs().catch(() => []);
+      setAuditLogs(logs);
+      markLoaded('logs');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const refreshActiveTab = async () => {
+    setErrorMsg(null);
+    await loadStats();
+    if (activeTab === 'users') await loadUsers();
+    else if (activeTab === 'departments') await loadDepartments();
+    else if (activeTab === 'classes') await Promise.all([loadClasses(), loadDepartments()]);
+    else if (activeTab === 'assignments') await Promise.all([loadDepartments(), loadClasses(), loadDirectoryOptions()]);
+    else if (activeTab === 'leaves') await loadLeaves();
+    else if (activeTab === 'ods') await loadOds();
+    else if (activeTab === 'logs') await loadAuditLogs();
+  };
+
   useEffect(() => {
-    loadAdminData();
+    void loadStats();
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'users') {
+      void loadUsers(usersPage, roleFilter, debouncedSearch);
+    }
+  }, [activeTab, usersPage, roleFilter, debouncedSearch]);
+
+  useEffect(() => {
+    if (activeTab === 'leaves') {
+      void loadLeaves(leavesPage);
+    }
+  }, [activeTab, leavesPage]);
+
+  useEffect(() => {
+    if (activeTab === 'ods') {
+      void loadOds(odsPage);
+    }
+  }, [activeTab, odsPage]);
+
+  useEffect(() => {
+    if (activeTab === 'departments' && !loadedDatasets.departments) {
+      void loadDepartments();
+    } else if (activeTab === 'classes') {
+      if (!loadedDatasets.classes) void loadClasses();
+      if (!loadedDatasets.departments) void loadDepartments();
+    } else if (activeTab === 'assignments') {
+      if (!loadedDatasets.departments) void loadDepartments();
+      if (!loadedDatasets.classes) void loadClasses();
+      if (!loadedDatasets.directory) void loadDirectoryOptions();
+    } else if (activeTab === 'logs' && !loadedDatasets.logs) {
+      void loadAuditLogs();
+    }
+  }, [activeTab, loadedDatasets]);
+
+  useEffect(() => {
+    if (createUserModal || createClassModal) {
+      if (!loadedDatasets.departments) void loadDepartments();
+      if (createUserModal && !loadedDatasets.classes) void loadClasses();
+    }
+  }, [createUserModal, createClassModal, loadedDatasets]);
 
   const handleToggleBlock = async (u: AdminUser) => {
     try {
       const res = await adminApi.toggleBlockUser(u.id);
       setToastMsg(res.message);
-      await loadAdminData();
+      await loadUsers();
     } catch (err: any) {
       alert(err.message || 'Failed to toggle user block status');
     }
@@ -134,7 +259,7 @@ export const AdminPage: React.FC = () => {
     try {
       const res = await adminApi.reviewLeaveOverride(leaveId, action);
       setToastMsg(res.message);
-      await loadAdminData();
+      await Promise.all([loadLeaves(), loadStats()]);
     } catch (err: any) {
       alert(err.message || 'Failed to override leave decision');
     }
@@ -144,7 +269,7 @@ export const AdminPage: React.FC = () => {
     try {
       const res = await adminApi.reviewOdOverride(odId, action);
       setToastMsg(res.message);
-      await loadAdminData();
+      await Promise.all([loadOds(), loadStats()]);
     } catch (err: any) {
       alert(err.message || 'Failed to override OD decision');
     }
@@ -173,7 +298,8 @@ export const AdminPage: React.FC = () => {
         full_name: '', username: '', email: '', password: '', role: 'student',
         department_id: '', class_group_id: '', register_number: '', date_of_birth: '', father_name: ''
       });
-      await loadAdminData();
+      setLoadedDatasets((prev) => ({ ...prev, directory: false }));
+      await Promise.all([loadUsers(), loadStats()]);
     } catch (err: any) {
       alert(err.message || 'Failed to create user');
     } finally {
@@ -188,7 +314,8 @@ export const AdminPage: React.FC = () => {
       const res = await adminApi.deleteUser(deleteUserModal.id);
       setToastMsg(res.message);
       setDeleteUserModal(null);
-      await loadAdminData();
+      setLoadedDatasets((prev) => ({ ...prev, directory: false }));
+      await Promise.all([loadUsers(), loadStats()]);
     } catch (err: any) {
       alert(err.message || 'Failed to delete user');
     } finally {
@@ -205,7 +332,7 @@ export const AdminPage: React.FC = () => {
       setToastMsg(res.message);
       setCreateDeptModal(false);
       setNewDeptName('');
-      await loadAdminData();
+      await Promise.all([loadDepartments(), loadStats()]);
     } catch (err: any) {
       alert(err.message || 'Failed to create department');
     } finally {
@@ -225,7 +352,7 @@ export const AdminPage: React.FC = () => {
       });
       setToastMsg(res.message);
       setCreateClassModal(false);
-      await loadAdminData();
+      await Promise.all([loadClasses(), loadStats()]);
     } catch (err: any) {
       alert(err.message || 'Failed to create class group');
     } finally {
@@ -240,7 +367,7 @@ export const AdminPage: React.FC = () => {
     try {
       const res = await adminApi.assignHod(Number(assignHodForm.department_id), Number(assignHodForm.hod_user_id));
       setToastMsg(res.message);
-      await loadAdminData();
+      await loadDepartments();
     } catch (err: any) {
       alert(err.message || 'Failed to assign HOD');
     } finally {
@@ -255,7 +382,7 @@ export const AdminPage: React.FC = () => {
     try {
       const res = await adminApi.assignFaculty(Number(assignFacultyForm.class_group_id), Number(assignFacultyForm.faculty_id));
       setToastMsg(res.message);
-      await loadAdminData();
+      await loadClasses();
     } catch (err: any) {
       alert(err.message || 'Failed to assign Faculty');
     } finally {
@@ -271,7 +398,8 @@ export const AdminPage: React.FC = () => {
       const res = await adminApi.assignMentor(assignMentorForm.student_ids, Number(assignMentorForm.mentor_id));
       setToastMsg(res.message);
       setAssignMentorForm({ student_ids: [], mentor_id: '' });
-      await loadAdminData();
+      setLoadedDatasets((prev) => ({ ...prev, directory: false }));
+      await loadDirectoryOptions();
     } catch (err: any) {
       alert(err.message || 'Failed to assign Mentor');
     } finally {
@@ -285,7 +413,7 @@ export const AdminPage: React.FC = () => {
       const res = await adminApi.clearAllLeaves();
       setToastMsg(res.message);
       setClearLeavesModal(false);
-      await loadAdminData();
+      await Promise.all([loadLeaves(1), loadStats()]);
     } catch (err: any) {
       alert(err.message || 'Failed to clear leave records');
     } finally {
@@ -299,7 +427,7 @@ export const AdminPage: React.FC = () => {
       const res = await adminApi.clearAllOds();
       setToastMsg(res.message);
       setClearOdsModal(false);
-      await loadAdminData();
+      await Promise.all([loadOds(1), loadStats()]);
     } catch (err: any) {
       alert(err.message || 'Failed to clear OD records');
     } finally {
@@ -307,20 +435,23 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const filteredUsers = users.filter((u) => {
-    const matchesRole = !roleFilter || u.role === roleFilter;
-    const matchesSearch =
-      !searchQuery ||
-      u.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      u.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      u.email.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesRole && matchesSearch;
-  });
+  const handleDownloadReport = async (format: 'csv' | 'pdf') => {
+    setIsExporting(true);
+    try {
+      await adminApi.downloadReport(format, 'leave');
+    } catch (err: any) {
+      alert(err.message || 'Failed to download report');
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
-  const studentsList = users.filter((u) => u.role === 'student');
-  const facultyList = users.filter((u) => u.role === 'faculty');
-  const mentorList = users.filter((u) => u.role === 'mentor' || u.role === 'faculty');
-  const hodList = users.filter((u) => u.role === 'hod' || u.role === 'faculty');
+  const filteredUsers = users;
+  const assignmentPool = directoryUsers.length > 0 ? directoryUsers : users;
+  const studentsList = assignmentPool.filter((u) => u.role === 'student');
+  const facultyList = assignmentPool.filter((u) => u.role === 'faculty');
+  const mentorList = assignmentPool.filter((u) => u.role === 'mentor' || u.role === 'faculty');
+  const hodList = assignmentPool.filter((u) => u.role === 'hod' || u.role === 'faculty');
 
   return (
     <div className="space-y-6">
@@ -334,7 +465,7 @@ export const AdminPage: React.FC = () => {
             <Button
               variant="outline"
               icon={<RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />}
-              onClick={loadAdminData}
+              onClick={() => void refreshActiveTab()}
             >
               Sync Data
             </Button>
@@ -412,7 +543,10 @@ export const AdminPage: React.FC = () => {
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <Select
                 value={roleFilter}
-                onChange={(e) => setRoleFilter(e.target.value)}
+                onChange={(e) => {
+                  setUsersPage(1);
+                  setRoleFilter(e.target.value);
+                }}
                 options={[
                   { value: '', label: 'All User Roles' },
                   { value: 'student', label: 'Students' },
@@ -510,6 +644,14 @@ export const AdminPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={usersPagination.page}
+            pages={usersPagination.pages}
+            total={usersPagination.total}
+            itemCount={users.length}
+            label="users"
+            onPageChange={setUsersPage}
+          />
         </Card>
       )}
 
@@ -755,6 +897,14 @@ export const AdminPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={leavesPagination.page}
+            pages={leavesPagination.pages}
+            total={leavesPagination.total}
+            itemCount={leaves.length}
+            label="leaves"
+            onPageChange={setLeavesPage}
+          />
         </Card>
       )}
 
@@ -828,6 +978,14 @@ export const AdminPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={odsPagination.page}
+            pages={odsPagination.pages}
+            total={odsPagination.total}
+            itemCount={ods.length}
+            label="ODs"
+            onPageChange={setOdsPage}
+          />
         </Card>
       )}
 
@@ -840,22 +998,22 @@ export const AdminPage: React.FC = () => {
               <p className="text-xs text-text-muted">Real-time tracking of security events, administrative changes, and workflow decisions.</p>
             </div>
             <div className="flex items-center gap-2">
-              <a
-                href="/admin/reports?format=csv"
-                target="_blank"
-                rel="noreferrer"
-                className="px-3 py-1.5 bg-surface-elevated border border-border text-xs font-semibold rounded-lg hover:text-primary transition-colors inline-flex items-center gap-1.5"
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isExporting}
+                onClick={() => void handleDownloadReport('csv')}
               >
                 Export CSV Report
-              </a>
-              <a
-                href="/admin/reports?format=pdf"
-                target="_blank"
-                rel="noreferrer"
-                className="px-3 py-1.5 bg-primary text-[#07151F] text-xs font-bold rounded-lg hover:opacity-90 transition-colors inline-flex items-center gap-1.5"
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={isExporting}
+                onClick={() => void handleDownloadReport('pdf')}
               >
                 Export PDF Report
-              </a>
+              </Button>
             </div>
           </div>
 

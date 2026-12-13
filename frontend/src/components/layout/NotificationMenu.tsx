@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Bell, Clock, CheckCircle, AlertCircle, ExternalLink } from 'lucide-react';
 import { notificationsApi } from '../../api/profile';
+import { useNotifications } from '../../context/NotificationsContext';
 
 export interface NotificationItem {
   id: string | number;
@@ -28,8 +29,13 @@ export const NotificationMenu: React.FC<NotificationMenuProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>(propsNotifications || []);
   const menuRef = useRef<HTMLDivElement>(null);
+  const sharedNotifications = useNotifications();
 
   const fetchNotifications = () => {
+    if (sharedNotifications) {
+      void sharedNotifications.refresh();
+      return;
+    }
     notificationsApi
       .getNotifications()
       .then((data) => {
@@ -50,10 +56,10 @@ export const NotificationMenu: React.FC<NotificationMenuProps> = ({
   };
 
   useEffect(() => {
-    if (!propsNotifications) {
+    if (!propsNotifications && !sharedNotifications) {
       fetchNotifications();
     }
-  }, [propsNotifications]);
+  }, [propsNotifications, sharedNotifications]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -65,12 +71,19 @@ export const NotificationMenu: React.FC<NotificationMenuProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const activeNotifications = propsNotifications || items;
-  const computedUnread = propsUnreadCount !== undefined ? propsUnreadCount : activeNotifications.filter((n) => n.unread).length;
+  const activeNotifications = propsNotifications || (sharedNotifications ? sharedNotifications.notifications : items);
+  const computedUnread =
+    propsUnreadCount !== undefined
+      ? propsUnreadCount
+      : sharedNotifications
+      ? sharedNotifications.unreadCount
+      : activeNotifications.filter((n) => n.unread).length;
 
   const handleMarkAllRead = async () => {
     if (propsOnMarkAllAsRead) {
       propsOnMarkAllAsRead();
+    } else if (sharedNotifications) {
+      await sharedNotifications.markAllAsRead();
     } else {
       try {
         await notificationsApi.markAllAsRead();

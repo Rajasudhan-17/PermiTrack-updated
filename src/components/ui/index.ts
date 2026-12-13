@@ -18,3 +18,4 @@ export * from './Skeleton';
 export * from './Modal';
 export * from './Dropdown';
 export * from './Toast';
+export * from './PaginationBar';

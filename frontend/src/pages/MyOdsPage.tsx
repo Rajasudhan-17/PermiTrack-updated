@@ -12,7 +12,7 @@ import {
   Modal,
   FileUpload
 } from '../components/ui';
-import { getAuthenticatedUrl } from '../api/client';
+import { openProtectedFile } from '../api/client';
 import { odApi, OdApiItem } from '../api/od';
 
 export interface OdRecord {
@@ -244,15 +244,18 @@ export const MyOdsPage: React.FC<{
             {selectedOd.hasProof ? (
               <div>
                 <span className="text-text-muted block text-xs font-medium mb-1">Supporting Proof Document:</span>
-                <a
-                  href={getAuthenticatedUrl(selectedOd.proofUrl || `/api/v1/ods/${selectedOd.numericId}/proof`)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-3 py-2 bg-info/10 text-info border border-info/30 rounded-lg text-xs font-medium hover:bg-info/20 transition-colors"
+                <Button
+                  variant="outline"
+                  size="sm"
+                  icon={<FileText className="w-4 h-4 text-info" />}
+                  onClick={() =>
+                    void openProtectedFile(
+                      selectedOd.proofUrl || `/api/v1/ods/${selectedOd.numericId}/proof`
+                    ).catch((err) => alert(err.message || 'Unable to open proof document'))
+                  }
                 >
-                  <FileText className="w-4 h-4" />
                   View Attached Event Pass / Proof
-                </a>
+                </Button>
               </div>
             ) : (
               <div>
