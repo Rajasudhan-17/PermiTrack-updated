@@ -2,7 +2,7 @@ import os
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from flask import current_app, redirect, send_from_directory
+from flask import Response, abort, current_app, send_from_directory, stream_with_context
 
 
 ALLOWED_OD_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "pdf", "webp", "doc", "docx"}
@@ -181,23 +181,69 @@ def uploaded_file_exists(prefix, filename):
     return os.path.exists(os.path.join(current_app.config[folder_config_key], filename))
 
 
+def _iter_storage_body(body, chunk_size=65536):
+    """Yield chunks from an object-storage stream without full-file buffering."""
+    try:
+        if hasattr(body, "iter_chunks"):
+            for chunk in body.iter_chunks(chunk_size=chunk_size):
+                if chunk:
+                    yield chunk
+        else:
+            while True:
+                chunk = body.read(chunk_size)
+                if not chunk:
+                    break
+                yield chunk
+    finally:
+        close_fn = getattr(body, "close", None)
+        if callable(close_fn):
+            close_fn()
+
+
 def build_file_response(prefix, filename, mimetype):
+    """Stream proof files from private object storage or local disk through Flask authorization."""
+    safe_name = os.path.basename(filename or "proof").replace('"', "").replace("\r", "").replace("\n", "")
+    inline_mimetypes = {"image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"}
+
     if object_storage_enabled():
         client = object_storage_client()
-        url = client.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": current_app.config["STORAGE_BUCKET"], "Key": storage_key(prefix, filename)},
-            ExpiresIn=current_app.config["STORAGE_PRESIGNED_URL_EXPIRY"],
+        try:
+            obj = client.get_object(Bucket=current_app.config["STORAGE_BUCKET"], Key=storage_key(prefix, filename))
+        except Exception as exc:
+            err_code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
+            if err_code in {"NoSuchKey", "404", "NotFound"}:
+                abort(404)
+            raise
+
+        resolved_mimetype = mimetype or obj.get("ContentType") or "application/octet-stream"
+        disposition = "inline" if resolved_mimetype in inline_mimetypes else "attachment"
+        headers = {
+            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        }
+        content_length = obj.get("ContentLength")
+        if isinstance(content_length, int) and content_length >= 0:
+            headers["Content-Length"] = str(content_length)
+
+        body = obj["Body"]
+        return Response(
+            stream_with_context(_iter_storage_body(body)),
+            status=200,
+            mimetype=resolved_mimetype,
+            headers=headers,
         )
-        return redirect(url)
 
     folder_config_key = "OD_UPLOAD_FOLDER" if prefix == current_app.config["OD_UPLOAD_PREFIX"] else "LEAVE_UPLOAD_FOLDER"
-    return send_from_directory(
+    response = send_from_directory(
         current_app.config[folder_config_key],
         filename,
-        as_attachment=False,
+        as_attachment=(mimetype not in inline_mimetypes if mimetype else False),
         mimetype=mimetype,
     )
+    response.headers.setdefault("Cache-Control", "private, no-store")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
 
 
 def delete_uploaded_file(prefix, filename):

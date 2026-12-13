@@ -145,10 +145,12 @@ def refresh_runtime_config_values(app):
     )
     app.config["STORAGE_ACCESS_KEY_ID"] = first_non_empty(
         app.config.get("STORAGE_ACCESS_KEY_ID"),
+        app.config.get("AWS_ACCESS_KEY_ID"),
         app.config.get("OCI_S3_ACCESS_KEY"),
     )
     app.config["STORAGE_SECRET_ACCESS_KEY"] = first_non_empty(
         app.config.get("STORAGE_SECRET_ACCESS_KEY"),
+        app.config.get("AWS_SECRET_ACCESS_KEY"),
         app.config.get("OCI_S3_SECRET_KEY"),
     )
     app.config["STORAGE_ADDRESSING_STYLE"] = first_non_empty(
@@ -226,6 +228,8 @@ class BaseConfig:
     AWS_REGION = os.environ.get("AWS_REGION")
     AWS_S3_BUCKET = os.environ.get("AWS_S3_BUCKET")
     AWS_S3_PREFIX = os.environ.get("AWS_S3_PREFIX", "permitrack")
+    AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID")
+    AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY")
     AWS_PRESIGNED_URL_EXPIRY = env_int("AWS_PRESIGNED_URL_EXPIRY", 300)
     STORAGE_BUCKET = os.environ.get("STORAGE_BUCKET")
     STORAGE_PREFIX = os.environ.get("STORAGE_PREFIX")
@@ -273,15 +277,22 @@ class BaseConfig:
                 errors.append("Production must use PostgreSQL (or MySQL), not SQLite.")
             if not app.config["SESSION_COOKIE_SECURE"]:
                 errors.append("SESSION_COOKIE_SECURE must be enabled in production.")
-            if app.config["STORAGE_BACKEND"] not in {"s3", "oci", "supabase", "local"}:
-                errors.append("Production must use STORAGE_BACKEND=s3, oci, supabase, or local for file storage.")
-            if app.config["STORAGE_BACKEND"] in {"s3", "oci", "supabase"} and not app.config.get("STORAGE_BUCKET"):
-                errors.append("Set STORAGE_BUCKET or the cloud-specific bucket variable for object storage.")
-            if app.config["STORAGE_BACKEND"] == "oci":
-                if not app.config.get("STORAGE_ENDPOINT_URL"):
-                    errors.append("Set OCI_OBJECT_STORAGE_ENDPOINT or STORAGE_ENDPOINT_URL for OCI object storage.")
+            storage_backend = str(app.config.get("STORAGE_BACKEND") or "").strip().lower()
+            if storage_backend == "local":
+                errors.append(
+                    "Production cannot use local filesystem storage; set STORAGE_BACKEND to s3, oci, or supabase."
+                )
+            elif storage_backend not in {"s3", "oci", "supabase"}:
+                errors.append("Production must use STORAGE_BACKEND=s3, oci, or supabase for persistent object storage.")
+            else:
+                if not app.config.get("STORAGE_BUCKET"):
+                    errors.append("Set STORAGE_BUCKET (or AWS_S3_BUCKET / OCI_OBJECT_STORAGE_BUCKET) for object storage.")
+                if not app.config.get("STORAGE_REGION"):
+                    errors.append("Set STORAGE_REGION (or AWS_REGION / OCI_OBJECT_STORAGE_REGION) for object storage.")
+                if storage_backend in {"oci", "supabase"} and not app.config.get("STORAGE_ENDPOINT_URL"):
+                    errors.append("Set STORAGE_ENDPOINT_URL (or OCI_OBJECT_STORAGE_ENDPOINT) for object storage.")
                 if not app.config.get("STORAGE_ACCESS_KEY_ID") or not app.config.get("STORAGE_SECRET_ACCESS_KEY"):
-                    errors.append("Set OCI_S3_ACCESS_KEY and OCI_S3_SECRET_KEY for OCI object storage access.")
+                    errors.append("Set STORAGE_ACCESS_KEY_ID and STORAGE_SECRET_ACCESS_KEY for object storage access.")
             if app.config["MAIL_DELIVERY_MODE"] not in {"queue", "sync"}:
                 errors.append("MAIL_DELIVERY_MODE must be either 'queue' or 'sync'.")
             if app.config["MAIL_BACKEND"] not in {"smtp", "brevo_api"}:

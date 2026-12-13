@@ -50,9 +50,9 @@
   - `CORS_ALLOWED_ORIGINS=https://permitackfrontend.vercel.app` (no `*` wildcard)
   - `AUTO_CREATE_TABLES=false`
   - `ENABLE_EMBEDDED_EMAIL_WORKER=false` (exactly `1` worker instance running `flask --app app run-email-worker`)
-  - `MAIL_DELIVERY_MODE=queue` (preferred once worker verified) + `MAIL_BACKEND=brevo_api`, `BREVO_API_KEY`, `MAIL_DEFAULT_SENDER` (or SMTP credentials)
-  - `STORAGE_BACKEND=s3` / `supabase` / `oci` + `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ENDPOINT_URL`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`
-  - Configure Object Storage Bucket CORS allowing `GET`, `HEAD` from `https://permitackfrontend.vercel.app`
+  - `MAIL_DELIVERY_MODE=queue` + `MAIL_BACKEND=brevo_api`, `BREVO_API_KEY`, `MAIL_DEFAULT_SENDER` *(declared on both `permitrack-backend` and `permitrack-email-worker` in `render.yaml`)*
+  - `STORAGE_BACKEND=s3` / `supabase` / `oci` *(production startup via `Config.validate_runtime()` strictly rejects `local`)* + `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, and `STORAGE_ENDPOINT_URL` *(required for `oci`/`supabase`, optional for native AWS `s3`)*
+  - Private bucket access only: Flask streams proof downloads through central authorization (`build_file_response` Option A), so public bucket access and cross-origin S3 bucket CORS are **not** required for proof downloads
   - Confirm `REDIS_URL` is **NOT** set.
 
 ---
