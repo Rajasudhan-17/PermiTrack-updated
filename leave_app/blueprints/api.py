@@ -30,9 +30,14 @@ from ..services.attendance import (
 )
 from ..services.auth_security import (
     clear_failed_logins,
+    clear_failed_otps,
     find_user_for_login,
     login_allowed,
+    otp_allowed,
+    recovery_allowed,
     register_failed_login,
+    register_failed_otp,
+    register_recovery_request,
 )
 from ..services.workflows import pending_counts_for_user
 from ..services.risk_scoring import build_risk_context, calculate_leave_risk, calculate_od_risk
@@ -47,7 +52,7 @@ def hash_token(token_str):
 
 
 def _resolve_user_from_token(token):
-    """Resolve an active, unblocked user from a raw API token directly in PostgreSQL/SQL."""
+    """Resolve an active, unblocked user from a raw API token via APIToken records."""
     if not token:
         return None
 
@@ -64,21 +69,15 @@ def _resolve_user_from_token(token):
                 return user
         return None
 
-    u = User.query.filter((User.api_token == hashed) | (User.api_token == token)).first()
-    if u and (not u.token_expires_at or u.token_expires_at >= utcnow()) and not getattr(u, "is_blocked", False):
-        return u
     return None
 
 
 def token_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
-        raw_token = request.headers.get("X-API-Token") or request.args.get("token")
+        raw_token = request.headers.get("X-API-Token")
         token = raw_token.strip() if raw_token and raw_token not in ("null", "undefined") else None
         user = _resolve_user_from_token(token)
-
-        if not user and getattr(current_user, "is_authenticated", False):
-            user = current_user
 
         if not user:
             return jsonify({"message": "Token is missing or expired"}), 401
@@ -105,8 +104,9 @@ def api_login():
 
     user = find_user_for_login(username)
     if user and user.check_password(password):
-        # Clear rate limiting attempts on successful login
         clear_failed_logins(username, client_ip)
+        if getattr(user, "is_blocked", False):
+            return jsonify({"message": "Your account is currently blocked. Please contact your administrator."}), 403
 
         # Generate secure API token
         raw_token = secrets.token_hex(32)
@@ -177,24 +177,27 @@ def api_forgot_password():
     if not identifier:
         return jsonify({"message": "Please enter your username, email, or roll number."}), 400
 
-    user = User.query.filter(
-        (User.email == identifier.lower()) |
-        (User.username == identifier) |
-        (User.register_number == identifier)
-    ).first()
+    client_ip = request.remote_addr or "unknown"
+    allowed, locked_until = recovery_allowed(identifier, client_ip)
+    if not allowed:
+        locked_until_display = locked_until.strftime("%Y-%m-%d %H:%M:%S") if locked_until else "later"
+        return jsonify({"message": f"Too many password reset requests. Try again after {locked_until_display}."}), 429
 
-    if not user:
-        return jsonify({"message": "No account associated with that username or email address."}), 404
+    register_recovery_request(identifier, client_ip)
 
-    if not user.email:
-        return jsonify({"message": "This account does not have a registered email address. Please contact your admin."}), 400
+    generic_response = {
+        "message": "If a matching active account has a registered email address, a verification OTP has been sent."
+    }
+
+    user = find_user_for_login(identifier)
+    if not user or not user.email or getattr(user, "is_blocked", False):
+        return jsonify(generic_response), 200
 
     # Generate a cryptographically secure 6-digit OTP
     otp_code = "".join(secrets.choice("0123456789") for _ in range(6))
 
     # Invalidate existing unused OTP tokens for this user
-    for t in OTPToken.query.filter_by(user_id=user.id, is_used=False).all():
-        t.is_used = True
+    OTPToken.query.filter_by(user_id=user.id, is_used=False).update({"is_used": True})
 
     # Save the new OTP
     expires_at = utcnow() + timedelta(minutes=10)
@@ -224,14 +227,7 @@ def api_forgot_password():
         from flask import current_app
         current_app.logger.error("Failed to send OTP email: %s", exc)
 
-    email_parts = user.email.split("@")
-    masked_email = f"{email_parts[0][:2]}***@{email_parts[1]}" if len(email_parts) == 2 else user.email
-
-    return jsonify({
-        "message": f"Verification OTP sent to {masked_email}. Please check your email inbox.",
-        "email": user.email,
-        "masked_email": masked_email,
-    }), 200
+    return jsonify(generic_response), 200
 
 
 @bp.route("/auth/verify-otp", methods=["POST"])
@@ -247,14 +243,16 @@ def api_verify_otp():
     if len(new_password) < 6:
         return jsonify({"message": "New password must be at least 6 characters long."}), 400
 
-    user = User.query.filter(
-        (User.email == identifier.lower()) |
-        (User.username == identifier) |
-        (User.register_number == identifier)
-    ).first()
+    client_ip = request.remote_addr or "unknown"
+    allowed, locked_until = otp_allowed(identifier, client_ip)
+    if not allowed:
+        locked_until_display = locked_until.strftime("%Y-%m-%d %H:%M:%S") if locked_until else "later"
+        return jsonify({"message": f"Too many failed OTP attempts. Try again after {locked_until_display}."}), 429
 
-    if not user:
-        return jsonify({"message": "User account not found."}), 404
+    user = find_user_for_login(identifier)
+    if not user or getattr(user, "is_blocked", False):
+        register_failed_otp(identifier, client_ip)
+        return jsonify({"message": "Invalid or expired OTP code. Please request a new OTP."}), 400
 
     now = utcnow()
     otp_token = OTPToken.query.filter(
@@ -266,12 +264,17 @@ def api_verify_otp():
 
     if not otp_token:
         from ..services.audit import log_audit_event
+        register_failed_otp(identifier, client_ip)
         log_audit_event("PASSWORD_RESET_FAILED", user, details="Invalid or expired OTP")
         return jsonify({"message": "Invalid or expired OTP code. Please request a new OTP."}), 400
 
-    # OTP is valid, update password and mark OTP as used
+    # OTP is valid, update password, mark OTP used, and revoke existing API tokens
     otp_token.is_used = True
     user.set_password(new_password)
+    APIToken.query.filter_by(user_id=user.id, is_revoked=False).update({"is_revoked": True})
+    user.api_token = None
+    user.token_expires_at = None
+    clear_failed_otps(identifier, client_ip)
     from ..services.audit import log_audit_event
     log_audit_event("PASSWORD_RESET_SUCCESS", user)
     db.session.commit()

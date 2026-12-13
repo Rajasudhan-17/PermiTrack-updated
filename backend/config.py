@@ -166,6 +166,16 @@ def refresh_runtime_config_values(app):
     )
 
 
+def parse_cors_origins(raw_origins):
+    """Parse configured CORS origins cleanly and detect wildcard settings."""
+    if isinstance(raw_origins, (list, tuple)):
+        origins = [str(item).strip() for item in raw_origins if str(item).strip()]
+    else:
+        origins = [item.strip() for item in str(raw_origins or "").split(",") if item.strip()]
+    has_wildcard = (not origins) or ("*" in origins)
+    return origins, has_wildcard
+
+
 class BaseConfig:
     ENV_NAME = os.environ.get("APP_ENV", os.environ.get("FLASK_ENV", "development")).strip().lower()
 
@@ -244,8 +254,19 @@ class BaseConfig:
         environment_name = app.config["ENV_NAME"]
 
         if environment_name == "production":
-            if app.config["SECRET_KEY"] == "local-dev-secret":
-                errors.append("Set LEAVE_SECRET or SECRET_KEY to a strong production secret.")
+            secret_key = app.config.get("SECRET_KEY")
+            if not secret_key or secret_key == "local-dev-secret" or len(str(secret_key)) < 16:
+                errors.append("Set LEAVE_SECRET or SECRET_KEY to a strong production secret (at least 16 characters).")
+            cors_origins, has_wildcard = parse_cors_origins(app.config.get("CORS_ALLOWED_ORIGINS"))
+            if has_wildcard:
+                errors.append("CORS_ALLOWED_ORIGINS must list explicit trusted HTTPS origins in production (wildcard '*' is disallowed).")
+            else:
+                invalid_origins = [
+                    origin for origin in cors_origins
+                    if urlparse(origin).scheme != "https" or not urlparse(origin).netloc
+                ]
+                if invalid_origins:
+                    errors.append("CORS_ALLOWED_ORIGINS in production must use valid https:// origins.")
             if not app.config["SQLALCHEMY_DATABASE_URI"]:
                 errors.append("Set DATABASE_URL or the MYSQL_* environment variables for production.")
             elif app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite"):

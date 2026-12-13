@@ -377,7 +377,7 @@ def catch_all(path):
     if current_app.config.get("TESTING"):
         return jsonify({"message": "Not found"}), 404
 
-    if path.startswith("api/") or path.startswith("auth/") or path.startswith("static/") or path == "healthz":
+    if path.startswith("api/") or path.startswith("auth/") or path.startswith("static/") or path in ("healthz", "logout"):
         return jsonify({"message": "Not found"}), 404
 
     return serve_spa()

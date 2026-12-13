@@ -20,19 +20,19 @@ class WSGIWrapper:
                 self._error = traceback.format_exc()
                 print(f"Flask boot failed:\n{self._error}", file=sys.stderr)
         
-        # If the Flask application failed to boot, return the traceback directly
+        # Never expose tracebacks in HTTP responses
         if self._error:
             start_response('500 Internal Server Error', [('Content-Type', 'text/plain; charset=utf-8')])
-            return [f"Flask Boot Failure Traceback:\n\n{self._error}".encode('utf-8')]
+            return [b"Internal Server Error"]
             
         # Otherwise, delegate the request to Flask
         try:
             return self._app(environ, start_response)
-        except Exception as exc:
+        except Exception:
             req_tb = traceback.format_exc()
             print(f"Request failed:\n{req_tb}", file=sys.stderr)
             start_response('500 Internal Server Error', [('Content-Type', 'text/plain; charset=utf-8')])
-            return [f"Flask Request Failure Traceback:\n\n{req_tb}".encode('utf-8')]
+            return [b"Internal Server Error"]
 
 # Define the app at the top level of the module so Vercel's static AST parser finds it
 app = WSGIWrapper()

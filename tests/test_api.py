@@ -340,14 +340,17 @@ def test_api_forgot_password_and_verify_otp(client, seed_data):
     student.email = "student@example.com"
     db.session.commit()
 
-    # 1. Request OTP for non-existing username/email
+    # 1. Request OTP for non-existing username/email returns uniform generic 200 (SEC-006)
     res_fake = client.post("/api/v1/auth/forgot-password", json={"identifier": "nonexistent"})
-    assert res_fake.status_code == 404
+    assert res_fake.status_code == 200
+    assert "email" not in res_fake.get_json()
+    assert "masked_email" not in res_fake.get_json()
 
     # 2. Request OTP for valid student username
     res = client.post("/api/v1/auth/forgot-password", json={"identifier": student.username})
     assert res.status_code == 200
     assert "sent" in res.get_json()["message"]
+    assert res.get_json() == res_fake.get_json()
 
     # Retrieve generated OTP from DB
     otp_record = OTPToken.query.filter_by(user_id=student.id, is_used=False).first()

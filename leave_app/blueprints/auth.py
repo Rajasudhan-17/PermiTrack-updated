@@ -1,6 +1,6 @@
 import secrets
 from datetime import timedelta
-from flask import Blueprint, flash, redirect, render_template, request, url_for, session, current_app
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for, session, current_app
 from flask_login import current_user, login_required, login_user, logout_user
 
 from sqlalchemy import func, or_
@@ -11,10 +11,12 @@ from ..services.auth_security import (
     login_allowed,
     register_failed_login,
     otp_allowed,
+    recovery_allowed,
     register_failed_otp,
+    register_recovery_request,
     clear_failed_otps,
 )
-from ..models import User, OTPToken, utcnow, Role
+from ..models import APIToken, User, OTPToken, utcnow, Role
 from ..services.emailing import send_email
 from ..extensions import db
 from ..services.audit import log_audit_event
@@ -43,6 +45,10 @@ def login():
         user = find_user_for_login(username)
         if user and user.check_password(password):
             clear_failed_logins(username, client_ip)
+            if getattr(user, "is_blocked", False):
+                log_audit_event("LOGIN_BLOCKED", user)
+                flash("Your account is currently blocked. Please contact your administrator.", "danger")
+                return redirect(url_for("auth.login"))
             session.pop("active_role", None)
             login_user(user)
             log_audit_event("LOGIN_SUCCESS", user)
@@ -63,7 +69,7 @@ def login():
     return serve_spa()
 
 
-@bp.route("/logout", methods=["GET", "POST"])
+@bp.route("/logout", methods=["POST"])
 def logout():
     if current_user.is_authenticated:
         log_audit_event("LOGOUT", current_user)
@@ -82,15 +88,26 @@ def forgot_password():
         return redirect(url_for("main.index"))
 
     if request.method == "POST":
-        email = request.form.get("email", "").strip()
+        email = request.form.get("email", "").strip().lower()
         if not email:
             flash("Email address is required.", "danger")
             return redirect(url_for("auth.forgot_password"))
 
-        user = User.query.filter_by(email=email).first()
-        if not user:
-            flash("No account associated with that email address.", "danger")
+        client_ip = request.remote_addr or "unknown"
+        allowed, locked_until = recovery_allowed(email, client_ip)
+        if not allowed:
+            locked_until_display = locked_until.strftime("%Y-%m-%d %H:%M:%S") if locked_until else "later"
+            flash(f"Too many password reset requests. Try again after {locked_until_display}.", "danger")
             return redirect(url_for("auth.forgot_password"))
+
+        register_recovery_request(email, client_ip)
+        generic_msg = "If an active account is registered with that email address, an OTP has been sent."
+        session["reset_email"] = email
+
+        user = User.query.filter(func.lower(User.email) == email).first()
+        if not user or getattr(user, "is_blocked", False):
+            flash(generic_msg, "success")
+            return redirect(url_for("auth.verify_otp"))
 
         # Generate a cryptographically secure 6-digit OTP
         otp_code = "".join(secrets.choice("0123456789") for _ in range(6))
@@ -120,13 +137,12 @@ def forgot_password():
         try:
             send_email(subject, [user.email], body)
             log_audit_event("PASSWORD_RESET_REQUESTED", user)
-            session["reset_email"] = user.email
-            flash("An OTP has been sent to your email. Please verify it to reset your password.", "success")
+            flash(generic_msg, "success")
             return redirect(url_for("auth.verify_otp"))
         except Exception as exc:
             current_app.logger.error("Failed to send OTP email: %s", exc)
-            flash("Failed to send OTP email. Please try again later.", "danger")
-            return redirect(url_for("auth.forgot_password"))
+            flash(generic_msg, "success")
+            return redirect(url_for("auth.verify_otp"))
 
     return render_template("forgot_password.html")
 
@@ -162,12 +178,12 @@ def verify_otp():
             flash("Passwords do not match.", "danger")
             return render_template("verify_otp.html")
 
-        user = User.query.filter_by(email=email).first()
-        if not user:
+        user = User.query.filter(func.lower(User.email) == (email or "").strip().lower()).first()
+        if not user or getattr(user, "is_blocked", False):
             register_failed_otp(email, client_ip)
-            log_audit_event("PASSWORD_RESET_FAILED", details=f"User not found for email: {email}")
-            flash("User not found.", "danger")
-            return redirect(url_for("auth.forgot_password"))
+            log_audit_event("PASSWORD_RESET_FAILED", details="Invalid user or blocked account during OTP verification")
+            flash("Invalid or expired OTP.", "danger")
+            return render_template("verify_otp.html")
 
         # Check for valid, unused, non-expired OTP
         now = utcnow()
@@ -184,9 +200,12 @@ def verify_otp():
             flash("Invalid or expired OTP.", "danger")
             return render_template("verify_otp.html")
 
-        # OTP is valid, mark it as used and reset password
+        # OTP is valid, mark it as used, reset password, and revoke active API tokens
         otp_token.is_used = True
         user.set_password(new_password)
+        APIToken.query.filter_by(user_id=user.id, is_revoked=False).update({"is_revoked": True})
+        user.api_token = None
+        user.token_expires_at = None
         clear_failed_otps(email, client_ip)
         log_audit_event("PASSWORD_RESET_SUCCESS", user)
         db.session.commit()

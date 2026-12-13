@@ -15,4 +15,10 @@ login_manager.login_view = "auth.login"
 def load_user(user_id):
     from .models import User
 
-    return db.session.get(User, int(user_id))
+    try:
+        user = db.session.get(User, int(user_id))
+    except (TypeError, ValueError):
+        return None
+    if not user or getattr(user, "is_blocked", False):
+        return None
+    return user

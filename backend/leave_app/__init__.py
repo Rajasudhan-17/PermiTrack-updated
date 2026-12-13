@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
-from config import Config, refresh_runtime_config_values
+from config import Config, parse_cors_origins, refresh_runtime_config_values
 
 from .blueprints import register_blueprints
 from .commands import register_commands
@@ -57,16 +57,21 @@ def create_app(test_config=None):
     mail.init_app(app)
     login_manager.init_app(app)
 
-    cors_origins = app.config.get("CORS_ALLOWED_ORIGINS", "*")
-    if not cors_origins or cors_origins == "*":
-        cors_origins = r".*"
-    elif isinstance(cors_origins, str) and "," in cors_origins:
-        cors_origins = [o.strip() for o in cors_origins.split(",") if o.strip()]
+    cors_origins, has_wildcard = parse_cors_origins(app.config.get("CORS_ALLOWED_ORIGINS", ""))
+    if has_wildcard:
+        cors_origins = "*"
+        cors_credentials = False
+    else:
+        cors_credentials = True
+
+    app_env = str(app.config.get("ENV_NAME") or os.environ.get("APP_ENV") or "").strip().lower()
+    if app_env == "production" and not app.config.get("TESTING", False):
+        Config.validate_runtime(app)
 
     CORS(
         app,
         resources={r"/*": {"origins": cors_origins}},
-        supports_credentials=True,
+        supports_credentials=cors_credentials,
         allow_headers=["Content-Type", "X-API-Token", "X-Active-Role", "Authorization", "X-CSRF-Token"],
         methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
         max_age=86400,

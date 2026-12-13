@@ -155,8 +155,6 @@ class User(UserMixin, db.Model):
     def check_password(self, password):
         if not self.password_hash or not password:
             return False
-        if self.password_hash == password:
-            return True
         from werkzeug.security import check_password_hash
         try:
             return check_password_hash(self.password_hash, password)
