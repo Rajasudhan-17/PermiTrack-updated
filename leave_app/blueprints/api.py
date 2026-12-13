@@ -843,17 +843,24 @@ def api_create_od(current_user):
     from datetime import datetime
     from flask import current_app
     from ..models import OD, RequestStatus
+    from ..services.audit import log_audit_event
+    from ..services.emailing import send_email
     from ..services.uploads import save_uploaded_file, validate_uploaded_proof
+
+    if current_user.role != Role.STUDENT.value:
+        return jsonify({"message": "Forbidden: Only students can submit OD requests"}), 403
 
     if request.files:
         data = request.form
         event_str = data.get("event_date", "")
         reason = data.get("reason", "").strip()
+        event_coordinator_id = data.get("event_coordinator_id", type=int) if hasattr(data, "get") else None
         proof = request.files.get("proof")
     else:
         data = request.get_json() or {}
         event_str = data.get("event_date", "")
         reason = data.get("reason", "").strip()
+        event_coordinator_id = data.get("event_coordinator_id")
         proof = None
 
     if not event_str or not reason:
@@ -864,11 +871,24 @@ def api_create_od(current_user):
     except ValueError:
         return jsonify({"message": "Invalid date format, use YYYY-MM-DD"}), 400
 
+    coordinator = None
+    if event_coordinator_id is not None and str(event_coordinator_id).strip() != "":
+        try:
+            event_coordinator_id = int(event_coordinator_id)
+        except (TypeError, ValueError):
+            return jsonify({"message": "Invalid event_coordinator_id"}), 400
+        coordinator = db.session.get(User, event_coordinator_id)
+        if not coordinator or coordinator.db_role != Role.EVENT_COORDINATOR.value:
+            return jsonify({"message": "Selected Event Coordinator is invalid"}), 400
+    else:
+        event_coordinator_id = None
+
     fac_id = current_user.class_group.faculty_id if (current_user.class_group and current_user.class_group.faculty_id) else current_user.faculty_id
 
     od = OD(
         requested_by=current_user.id,
         faculty_id=fac_id,
+        event_coordinator_id=event_coordinator_id,
         event_date=event_date,
         reason=reason,
         status=RequestStatus.PENDING.value,
@@ -876,14 +896,30 @@ def api_create_od(current_user):
 
     if proof and proof.filename:
         proof_filename, proof_mimetype, proof_err = validate_uploaded_proof(proof)
-        if not proof_err:
-            prefix = current_app.config.get("OD_UPLOAD_PREFIX", "od_proofs")
-            save_uploaded_file(proof, prefix, proof_filename, proof_mimetype)
-            od.proof_filename = proof_filename
-            od.proof_mimetype = proof_mimetype
+        if proof_err:
+            return jsonify({"message": proof_err}), 400
+        prefix = current_app.config.get("OD_UPLOAD_PREFIX", "od_proofs")
+        save_uploaded_file(proof, prefix, proof_filename, proof_mimetype)
+        od.proof_filename = proof_filename
+        od.proof_mimetype = proof_mimetype
 
     db.session.add(od)
     db.session.commit()
+    log_audit_event("OD_REQUESTED", od)
+
+    if coordinator and coordinator.email:
+        try:
+            send_email(
+                "New OD Request Submitted",
+                [coordinator.email],
+                (
+                    f"Hello {coordinator.full_name or coordinator.username},\n\n"
+                    f"{current_user.full_name or current_user.username} submitted an OD request for {event_date}.\n\n"
+                    f"Reason: {reason}\n"
+                ),
+            )
+        except Exception:
+            current_app.logger.exception("Failed to queue OD notification email for OD %s", od.id)
 
     return jsonify({"message": "OD request submitted successfully", "od_id": od.id}), 201
 
@@ -1033,6 +1069,49 @@ def api_review_leave(current_user, leave_id):
         return jsonify({"message": message[0] if isinstance(message, tuple) else str(message)}), 400
 
     return jsonify({"message": "Review submitted successfully"})
+
+
+@bp.route("/ods/<int:od_id>/review", methods=["POST"])
+@token_required
+def api_review_od(current_user, od_id):
+    from ..services.workflows import apply_od_review, can_review_od
+
+    data = request.get_json() or {}
+    action = data.get("action", "").upper()
+    comment = data.get("comment", "").strip()
+
+    if action not in ("APPROVE", "REJECT"):
+        return jsonify({"message": "Action must be APPROVE or REJECT"}), 400
+
+    od = db.session.get(OD, od_id)
+    if not od:
+        return jsonify({"message": "OD request not found"}), 404
+
+    if current_user.role not in (
+        Role.EVENT_COORDINATOR.value,
+        Role.MENTOR.value,
+        Role.FACULTY.value,
+        Role.HOD.value,
+    ):
+        return jsonify({"message": "Forbidden: You are not authorized to review OD requests"}), 403
+
+    if not can_view_od_proof(current_user, od) and not (
+        current_user.role == Role.EVENT_COORDINATOR.value and od.event_coordinator_id is None
+    ):
+        return jsonify({"message": "Forbidden: This OD request is outside your review scope"}), 403
+
+    if not can_review_od(current_user, od):
+        return jsonify({"message": "This OD request is not in a reviewable stage for your role"}), 400
+
+    success, message = apply_od_review(od_id, current_user.id, action, comment)
+    if not success:
+        return jsonify({"message": message[0] if isinstance(message, tuple) else str(message)}), 400
+
+    db.session.refresh(od)
+    return jsonify({
+        "message": message[0] if isinstance(message, tuple) else "OD review submitted successfully",
+        "status": od.status,
+    })
 
 
 @bp.route("/profile", methods=["GET"])

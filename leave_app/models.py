@@ -220,7 +220,7 @@ class OD(db.Model):
     reason = db.Column(db.Text, nullable=False)
     proof_filename = db.Column(db.String(300), nullable=True)
     proof_mimetype = db.Column(db.String(120), nullable=True)
-    status = db.Column(db.String(20), default=RequestStatus.PENDING.value, nullable=False)
+    status = db.Column(db.String(30), default=RequestStatus.PENDING.value, nullable=False)
     faculty_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
     event_coordinator_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
     applied_on = db.Column(db.DateTime, default=utcnow, nullable=False)
