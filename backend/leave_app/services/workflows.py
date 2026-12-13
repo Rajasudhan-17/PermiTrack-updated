@@ -8,6 +8,11 @@ from ..extensions import db
 from ..models import ClassGroup, Leave, OD, RequestStatus, Role, User
 from .emailing import send_email
 from .audit import log_audit_event
+from .authz import (
+    can_view_leave_proof,
+    can_access_student,
+    is_hod_for_user,
+)
 
 
 def utcnow():
@@ -36,16 +41,6 @@ def get_assigned_faculty_for_user(user):
     if user.faculty_id:
         return user.faculty_id
     return None
-
-
-def is_hod_for_user(hod_user, target_user):
-    if hod_user.role != Role.HOD.value or not hod_user.id or not target_user:
-        return False
-    if target_user.department and target_user.department.hod_id == hod_user.id:
-        return True
-    if target_user.department_id and target_user.department_id == hod_user.department_id:
-        return True
-    return False
 
 
 def can_review_leave(user, leave):
@@ -185,42 +180,11 @@ def pending_counts_for_user(user):
 
 
 def leave_proof_access_allowed(user, leave):
-    requester = leave.requester
-    if not requester:
-        return False
-
-    return bool(
-        user.role == Role.ADMIN.value
-        or user.id == leave.requested_by
-        or (user.role == Role.MENTOR.value and requester.mentor_id == user.id)
-        or (
-            user.role == Role.FACULTY.value
-            and requester.class_group
-            and requester.class_group.faculty_id == user.id
-        )
-        or is_hod_for_user(user, requester)
-    )
+    return can_view_leave_proof(user, leave)
 
 
 def student_history_access_allowed(user, student):
-    if not student:
-        return False
-    if user.id == student.id:
-        return True
-    if user.role == Role.ADMIN.value:
-        return True
-    if user.role == Role.HOD.value:
-        return student.department_id == user.department_id
-    if user.role == Role.MENTOR.value:
-        return student.mentor_id == user.id
-    if user.role == Role.FACULTY.value:
-        if student.class_group and student.class_group.faculty_id == user.id:
-            return True
-        if student.faculty_id == user.id:
-            return True
-    if user.role == Role.EVENT_COORDINATOR.value:
-        return OD.query.filter_by(requested_by=student.id, event_coordinator_id=user.id).first() is not None
-    return False
+    return can_access_student(user, student, allow_event_coordinator=True, require_student_role=False)
 
 
 

@@ -40,6 +40,15 @@ from ..services.auth_security import (
     register_recovery_request,
 )
 from ..services.workflows import pending_counts_for_user
+from ..services.authz import (
+    accessible_class_groups_query,
+    can_access_class_group,
+    can_access_student,
+    can_view_leave_proof,
+    can_view_od_proof,
+    scoped_students_count,
+    scoped_students_query,
+)
 from ..services.risk_scoring import build_risk_context, calculate_leave_risk, calculate_od_risk
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -459,50 +468,11 @@ def api_students(current_user):
 
     student_query_options = (joinedload(User.department), joinedload(User.class_group))
     student_order = (User.register_number.asc(), User.full_name.asc(), User.username.asc())
-
-    if current_user.role == Role.HOD.value:
-        students = (
-            User.query.options(*student_query_options)
-            .filter_by(_role=Role.STUDENT.value, department_id=current_user.department_id)
-            .order_by(*student_order)
-            .all()
-        )
-    elif current_user.role in (Role.FACULTY.value, Role.MENTOR.value):
-        class_subq = select(ClassGroup.id).where(ClassGroup.faculty_id == current_user.id)
-        students = (
-            User.query.options(*student_query_options)
-            .filter(
-                User._role == Role.STUDENT.value,
-                (
-                    (User.faculty_id == current_user.id)
-                    | (User.mentor_id == current_user.id)
-                    | (User.class_group_id.in_(class_subq))
-                ),
-            )
-            .order_by(*student_order)
-            .all()
-        )
-        if not students and current_user.department_id:
-            students = (
-                User.query.options(*student_query_options)
-                .filter_by(_role=Role.STUDENT.value, department_id=current_user.department_id)
-                .order_by(*student_order)
-                .all()
-            )
-        if not students:
-            students = (
-                User.query.options(*student_query_options)
-                .filter_by(_role=Role.STUDENT.value)
-                .order_by(*student_order)
-                .all()
-            )
-    else:  # ADMIN
-        students = (
-            User.query.options(*student_query_options)
-            .filter_by(_role=Role.STUDENT.value)
-            .order_by(*student_order)
-            .all()
-        )
+    students = (
+        scoped_students_query(current_user, query_options=student_query_options)
+        .order_by(*student_order)
+        .all()
+    )
 
     student_ids = [s.id for s in students]
     att_summaries, direct_od_counts = get_bulk_student_attendance_summaries(
@@ -595,6 +565,9 @@ def api_student_detail(current_user, student_id):
     )
     if not student or student.db_role != Role.STUDENT.value:
         return jsonify({"message": "Student not found."}), 404
+
+    if not can_access_student(current_user, student):
+        return jsonify({"message": "Forbidden: You are not authorized to view this student's details."}), 403
 
     att_summary = get_student_attendance_summary(student.id)
 
@@ -921,14 +894,23 @@ def api_leave_proof(current_user, leave_id):
     from flask import current_app
     from ..models import Leave
     from ..services.uploads import build_file_response, uploaded_file_exists
-    from ..services.workflows import leave_proof_access_allowed
 
-    leave = db.session.get(Leave, leave_id)
-    if not leave or not leave.proof_filename:
-        return jsonify({"message": "Proof document not found for this leave"}), 404
+    leave = (
+        Leave.query.options(
+            joinedload(Leave.requester).joinedload(User.class_group),
+            joinedload(Leave.requester).joinedload(User.department),
+        )
+        .filter(Leave.id == leave_id)
+        .first()
+    )
+    if not leave:
+        return jsonify({"message": "Leave request not found"}), 404
 
-    if not leave_proof_access_allowed(current_user, leave):
+    if not can_view_leave_proof(current_user, leave):
         return jsonify({"message": "Forbidden: You are not authorized to view this proof document"}), 403
+
+    if not leave.proof_filename:
+        return jsonify({"message": "Proof document not found for this leave"}), 404
 
     prefix = current_app.config.get("LEAVE_UPLOAD_PREFIX", "leave_proofs")
     if not uploaded_file_exists(prefix, leave.proof_filename):
@@ -977,8 +959,21 @@ def api_od_proof(current_user, od_id):
     from ..models import OD
     from ..services.uploads import build_file_response, uploaded_file_exists
 
-    od = db.session.get(OD, od_id)
-    if not od or not od.proof_filename:
+    od = (
+        OD.query.options(
+            joinedload(OD.requester).joinedload(User.class_group),
+            joinedload(OD.requester).joinedload(User.department),
+        )
+        .filter(OD.id == od_id)
+        .first()
+    )
+    if not od:
+        return jsonify({"message": "OD request not found"}), 404
+
+    if not can_view_od_proof(current_user, od):
+        return jsonify({"message": "Forbidden: You are not authorized to view this proof document"}), 403
+
+    if not od.proof_filename:
         return jsonify({"message": "Proof document not found for this OD"}), 404
 
     prefix = current_app.config.get("OD_UPLOAD_PREFIX", "od_proofs")
@@ -1105,36 +1100,9 @@ def api_profile(current_user):
 
     role_normalized = (getattr(current_user, "role", "student") or "student").lower()
 
-    # Calculate real student count matching api_students query logic
-    assigned_students_count = 0
+    # Calculate real student count strictly matching scoped_students_query without global fallbacks
     try:
-        if role_normalized == "hod":
-            if current_user.department_id:
-                assigned_students_count = User.query.filter_by(_role=Role.STUDENT.value, department_id=current_user.department_id).count()
-            if assigned_students_count == 0:
-                assigned_students_count = User.query.filter_by(_role=Role.STUDENT.value).count()
-
-        elif role_normalized in ("faculty", "mentor"):
-            class_subq = select(ClassGroup.id).where(ClassGroup.faculty_id == current_user.id)
-            count = User.query.filter(
-                User._role == Role.STUDENT.value,
-                (
-                    (User.faculty_id == current_user.id)
-                    | (User.mentor_id == current_user.id)
-                    | (User.class_group_id.in_(class_subq))
-                ),
-            ).count()
-
-            if count == 0 and current_user.department_id:
-                count = User.query.filter_by(_role=Role.STUDENT.value, department_id=current_user.department_id).count()
-
-            if count == 0:
-                count = User.query.filter_by(_role=Role.STUDENT.value).count()
-
-            assigned_students_count = count
-
-        elif role_normalized == "admin":
-            assigned_students_count = User.query.filter_by(_role=Role.STUDENT.value).count()
+        assigned_students_count = scoped_students_count(current_user)
     except Exception:
         assigned_students_count = 0
 
@@ -1246,28 +1214,11 @@ def api_attendance(current_user):
     if current_user.role not in (Role.FACULTY.value, Role.HOD.value):
         return jsonify({"message": "Forbidden: Attendance functionality is restricted to Class Faculty and HODs"}), 403
 
-    if current_user.role == Role.HOD.value:
-        class_groups = (
-            ClassGroup.query.options(joinedload(ClassGroup.department))
-            .filter_by(department_id=current_user.department_id)
-            .order_by(ClassGroup.year.asc(), ClassGroup.section.asc())
-            .all()
-        )
-    else:
-        class_groups = (
-            ClassGroup.query.options(joinedload(ClassGroup.department))
-            .filter_by(faculty_id=current_user.id)
-            .order_by(ClassGroup.year.asc(), ClassGroup.section.asc())
-            .all()
-        )
-        if not class_groups and current_user.class_group_id:
-            cg = (
-                ClassGroup.query.options(joinedload(ClassGroup.department))
-                .filter_by(id=current_user.class_group_id)
-                .first()
-            )
-            if cg:
-                class_groups = [cg]
+    class_groups = (
+        accessible_class_groups_query(current_user, query_options=(joinedload(ClassGroup.department),))
+        .order_by(ClassGroup.year.asc(), ClassGroup.section.asc())
+        .all()
+    )
 
     cg_data = [{"id": cg.id, "year": cg.year, "section": cg.section, "department": cg.department.name if cg.department else ""} for cg in class_groups]
 
@@ -1294,13 +1245,9 @@ def api_attendance_sheet(current_user):
     if not cg:
         return jsonify({"message": "Class group not found"}), 404
 
-    # Strict Class Faculty Check for Faculty role
-    if current_user.role == Role.FACULTY.value:
-        if cg.faculty_id != current_user.id and current_user.class_group_id != cg.id:
-            return jsonify({"message": "Forbidden: You are only authorized to access attendance for your assigned class cohort"}), 403
-    elif current_user.role == Role.HOD.value:
-        if cg.department_id != current_user.department_id:
-            return jsonify({"message": "Forbidden: Class group does not belong to your department"}), 403
+    # Enforce strict class faculty / HOD department cohort access
+    if not can_access_class_group(current_user, cg):
+        return jsonify({"message": "Forbidden: You are not authorized to access attendance for this class cohort"}), 403
 
     try:
         target_date = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else utcnow().date()
@@ -1351,13 +1298,9 @@ def api_attendance_mark(current_user):
     if not cg:
         return jsonify({"message": "Class group not found"}), 404
 
-    # Strict Class Faculty Check for Faculty role
-    if current_user.role == Role.FACULTY.value:
-        if cg.faculty_id != current_user.id and current_user.class_group_id != cg.id:
-            return jsonify({"message": "Forbidden: You are only authorized to mark attendance for your assigned class cohort"}), 403
-    elif current_user.role == Role.HOD.value:
-        if cg.department_id != current_user.department_id:
-            return jsonify({"message": "Forbidden: Class group does not belong to your department"}), 403
+    # Enforce strict class faculty / HOD department cohort access
+    if not can_access_class_group(current_user, cg):
+        return jsonify({"message": "Forbidden: You are not authorized to mark attendance for this class cohort"}), 403
 
     try:
         target_date = datetime.strptime(date_str, "%Y-%m-%d").date()

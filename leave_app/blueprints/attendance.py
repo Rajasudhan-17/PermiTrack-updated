@@ -1,13 +1,15 @@
 from datetime import datetime
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
+from ..extensions import db
 from ..models import AttendanceRecord, AttendanceStatus, ClassGroup, Department, Role, User, utcnow
 from ..services.attendance import (
     get_attendance_sheet,
     get_student_attendance_summary,
     save_attendance_sheet,
 )
+from ..services.authz import accessible_class_groups_query, can_access_class_group, can_access_student
 
 bp = Blueprint("attendance", __name__, url_prefix="/attendance")
 
@@ -23,21 +25,23 @@ def mark_attendance():
         flash("You are not authorized to access the attendance marking page.", "danger")
         return redirect(url_for("main.index"))
 
-    # Determine accessible class groups
-    if current_user.role == Role.ADMIN.value:
-        class_groups = ClassGroup.query.order_by(ClassGroup.year.asc(), ClassGroup.section.asc()).all()
-    elif current_user.role == Role.HOD.value:
-        class_groups = ClassGroup.query.filter_by(department_id=current_user.department_id).order_by(ClassGroup.year.asc(), ClassGroup.section.asc()).all()
-    else:  # Faculty
-        class_groups = ClassGroup.query.filter_by(faculty_id=current_user.id).order_by(ClassGroup.year.asc(), ClassGroup.section.asc()).all()
-        if not class_groups and current_user.class_group_id:
-            cg = ClassGroup.query.get(current_user.class_group_id)
-            if cg:
-                class_groups = [cg]
+    # Determine strictly authorized class groups without global fallbacks
+    class_groups = (
+        accessible_class_groups_query(current_user)
+        .order_by(ClassGroup.year.asc(), ClassGroup.section.asc())
+        .all()
+    )
 
-    selected_class_id = request.args.get("class_id", type=int)
-    if not selected_class_id and class_groups:
-        selected_class_id = class_groups[0].id
+    requested_class_id = request.args.get("class_id", type=int)
+    if requested_class_id is not None:
+        selected_class = db.session.get(ClassGroup, requested_class_id)
+        if not selected_class:
+            abort(404)
+        if not can_access_class_group(current_user, selected_class):
+            abort(403)
+        selected_class_id = selected_class.id
+    else:
+        selected_class_id = class_groups[0].id if class_groups else None
 
     date_str = request.args.get("date", "").strip()
     if date_str:
@@ -50,6 +54,12 @@ def mark_attendance():
 
     if request.method == "POST":
         class_id = request.form.get("class_id", type=int)
+        post_class = db.session.get(ClassGroup, class_id) if class_id else None
+        if not post_class:
+            abort(404)
+        if not can_access_class_group(current_user, post_class):
+            abort(403)
+
         post_date_str = request.form.get("date", "").strip()
         try:
             post_date = datetime.strptime(post_date_str, "%Y-%m-%d").date()
@@ -79,7 +89,7 @@ def mark_attendance():
             flash(f"Successfully saved attendance for {count} student(s) on {post_date}.", "success")
             return redirect(url_for("attendance.mark_attendance", class_id=class_id, date=post_date.strftime("%Y-%m-%d")))
 
-    selected_class = ClassGroup.query.get(selected_class_id) if selected_class_id else None
+    selected_class = db.session.get(ClassGroup, selected_class_id) if selected_class_id else None
     sheet = get_attendance_sheet(selected_class_id, target_date) if selected_class_id else []
 
     return render_template(
@@ -111,9 +121,16 @@ def history():
             student=current_user,
         )
 
-    # Faculty / HOD / Admin View
+    if current_user.role not in (Role.FACULTY.value, Role.MENTOR.value, Role.HOD.value, Role.ADMIN.value):
+        abort(403)
+
+    # Faculty / Mentor / HOD / Admin View (strict cohort boundary)
     selected_student_id = request.args.get("student_id", type=int)
-    student = User.query.get(selected_student_id) if selected_student_id else None
+    student = db.session.get(User, selected_student_id) if selected_student_id else None
+    if selected_student_id and (not student or student.db_role != Role.STUDENT.value):
+        abort(404)
+    if student and not can_access_student(current_user, student):
+        abort(403)
 
     if student:
         summary = get_student_attendance_summary(student.id)

@@ -5,6 +5,7 @@ from sqlalchemy import text
 
 from ..extensions import db
 from ..models import ClassGroup, Department, Leave, OD, Role, User
+from ..services.authz import can_access_student, scoped_students_query
 
 
 bp = Blueprint("main", __name__)
@@ -271,38 +272,18 @@ def students_list():
         flash("You are not authorized to view the students list.", "danger")
         return redirect(url_for("main.index"))
 
+    students = (
+        scoped_students_query(current_user)
+        .order_by(User.username.asc())
+        .all()
+    )
     if current_user.role == Role.HOD.value:
-        students = (
-            User.query.filter_by(role=Role.STUDENT.value, department_id=current_user.department_id)
-            .order_by(User.username.asc())
-            .all()
-        )
         list_title = f"Students in Department: {current_user.department.name if current_user.department else 'N/A'}"
     elif current_user.role == Role.FACULTY.value:
-        classes = ClassGroup.query.filter_by(faculty_id=current_user.id).all()
-        class_ids = [cg.id for cg in classes]
-        students = (
-            User.query.filter(
-                User.role == Role.STUDENT.value,
-                (User.faculty_id == current_user.id) | (User.class_group_id.in_(class_ids) if class_ids else False)
-            )
-            .order_by(User.username.asc())
-            .all()
-        )
         list_title = "Students of Assigned Classes"
     elif current_user.role == Role.MENTOR.value:
-        students = (
-            User.query.filter_by(role=Role.STUDENT.value, mentor_id=current_user.id)
-            .order_by(User.username.asc())
-            .all()
-        )
         list_title = "Mentored Students"
     else:
-        students = (
-            User.query.filter_by(role=Role.STUDENT.value)
-            .order_by(User.username.asc())
-            .all()
-        )
         list_title = "All Students"
 
     return render_template("students_list.html", students=students, list_title=list_title)
@@ -320,17 +301,7 @@ def block_student(student_id):
         flash("Student not found.", "danger")
         return redirect(url_for("main.students_list"))
 
-    authorized = False
-    if current_user.role == Role.HOD.value:
-        authorized = (student.department_id == current_user.department_id)
-    elif current_user.role == Role.FACULTY.value:
-        classes = ClassGroup.query.filter_by(faculty_id=current_user.id).all()
-        class_ids = [cg.id for cg in classes]
-        authorized = (student.faculty_id == current_user.id) or (student.class_group_id in class_ids if class_ids else False)
-    elif current_user.role == Role.MENTOR.value:
-        authorized = (student.mentor_id == current_user.id)
-
-    if not authorized:
+    if not can_access_student(current_user, student):
         flash("You are not authorized to block this student.", "danger")
         return redirect(url_for("main.students_list"))
 
@@ -352,17 +323,7 @@ def unblock_student(student_id):
         flash("Student not found.", "danger")
         return redirect(url_for("main.students_list"))
 
-    authorized = False
-    if current_user.role == Role.HOD.value:
-        authorized = (student.department_id == current_user.department_id)
-    elif current_user.role == Role.FACULTY.value:
-        classes = ClassGroup.query.filter_by(faculty_id=current_user.id).all()
-        class_ids = [cg.id for cg in classes]
-        authorized = (student.faculty_id == current_user.id) or (student.class_group_id in class_ids if class_ids else False)
-    elif current_user.role == Role.MENTOR.value:
-        authorized = (student.mentor_id == current_user.id)
-
-    if not authorized:
+    if not can_access_student(current_user, student):
         flash("You are not authorized to unblock this student.", "danger")
         return redirect(url_for("main.students_list"))
 

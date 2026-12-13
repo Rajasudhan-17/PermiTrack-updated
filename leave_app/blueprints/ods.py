@@ -8,6 +8,7 @@ from ..models import OD, RequestStatus, Role, User
 from ..services.emailing import send_email
 from ..services.uploads import build_file_response, save_uploaded_file, uploaded_file_exists, validate_uploaded_proof
 from ..services.workflows import apply_od_review, can_review_od, get_assigned_faculty_for_user, is_hod_for_user
+from ..services.authz import can_view_od_proof
 from ..services.reports import generate_od_letter_pdf
 from ..services.audit import log_audit_event
 
@@ -175,23 +176,13 @@ def send_od_proof(od_id):
         flash("OD request not found.", "danger")
         return redirect(url_for("main.index"))
 
+    if not can_view_od_proof(current_user, od):
+        flash("You are not authorized to access this proof file.", "danger")
+        return redirect(url_for("main.index"))
+
     if not od.proof_filename:
         flash("No proof was uploaded for this OD request.", "warning")
         return redirect(url_for("ods.my_ods"))
-
-    requester = od.requester
-    allowed = (
-        current_user.role == Role.ADMIN.value
-        or current_user.id == od.requested_by
-        or (current_user.role == Role.EVENT_COORDINATOR.value and od.event_coordinator_id == current_user.id)
-        or (current_user.role == Role.MENTOR.value and requester and requester.mentor_id == current_user.id)
-        or (current_user.role == Role.FACULTY.value and od.faculty_id == current_user.id)
-        or (requester and current_user.role == Role.HOD.value and is_hod_for_user(current_user, requester))
-    )
-
-    if not allowed:
-        flash("You are not authorized to access this proof file.", "danger")
-        return redirect(url_for("main.index"))
 
     if not uploaded_file_exists(current_app.config["OD_UPLOAD_PREFIX"], od.proof_filename):
         flash("The proof file could not be found on the server.", "danger")
@@ -214,17 +205,7 @@ def download_od_letter(od_id):
         flash("Approval letter is only available for fully approved requests.", "warning")
         return redirect(url_for("ods.my_ods"))
 
-    requester = od.requester
-    allowed = (
-        current_user.role == Role.ADMIN.value
-        or current_user.id == od.requested_by
-        or (current_user.role == Role.EVENT_COORDINATOR.value and od.event_coordinator_id == current_user.id)
-        or (current_user.role == Role.MENTOR.value and requester and requester.mentor_id == current_user.id)
-        or (current_user.role == Role.FACULTY.value and od.faculty_id == current_user.id)
-        or (requester and current_user.role == Role.HOD.value and is_hod_for_user(current_user, requester))
-    )
-
-    if not allowed:
+    if not can_view_od_proof(current_user, od):
         flash("You are not authorized to access this approval letter.", "danger")
         return redirect(url_for("main.index"))
 
