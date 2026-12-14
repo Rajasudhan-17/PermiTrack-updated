@@ -124,29 +124,28 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#07151F] flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden select-none">
-      {/* Ambient Radial Background Effects */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-primary/10 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-10 right-10 w-80 h-80 bg-info/5 rounded-full blur-[100px] pointer-events-none" />
-
-      {/* Main Header Container */}
-      <div className="sm:mx-auto sm:w-full sm:max-w-md z-10 text-center space-y-3">
-        <div className="inline-flex items-center justify-center w-16 h-16 bg-surface-elevated/80 border border-border/80 rounded-2xl shadow-xl shadow-primary/10 backdrop-blur-md">
-          <img src="/static/logo.png" alt="Permitrack Logo" className="w-10 h-10 object-contain" />
+    <div className="min-h-screen bg-bg flex flex-col justify-between select-none">
+      {/* Top Dark Charcoal Header Band (MAGIX Hybrid Theme) */}
+      <div>
+        <div className="bg-hero text-white pt-10 sm:pt-14 pb-24 sm:pb-28 px-4">
+          <div className="sm:mx-auto sm:w-full sm:max-w-md text-center space-y-3">
+            <div className="inline-flex items-center justify-center w-14 h-14 bg-primary-pastel rounded-full shadow-md p-2.5">
+              <img src="/static/logo.png" alt="Permitrack Logo" className="w-full h-full object-contain" />
+            </div>
+            <div>
+              <h1 className="text-3xl font-extrabold text-white tracking-tight font-display">
+                Permitrack
+              </h1>
+              <p className="mt-1 text-xs text-[#A6A3B0] font-medium">
+                Academic Leave & Off-Duty Portal
+              </p>
+            </div>
+          </div>
         </div>
-        <div>
-          <h1 className="text-3xl font-extrabold text-text-primary tracking-tight font-display">
-            Permitrack
-          </h1>
-          <p className="mt-1 text-xs text-text-muted font-medium">
-            Academic Leave & Off-Duty Portal
-          </p>
-        </div>
-      </div>
 
-      {/* Main Card Container */}
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md z-10 px-4 sm:px-0">
-        <Card className="p-6 sm:p-8 bg-surface/90 border border-border/80 shadow-2xl backdrop-blur-xl rounded-2xl">
+        {/* Overlapping White Login Card */}
+        <div className="-mt-16 sm:mx-auto sm:w-full sm:max-w-md z-10 relative px-4 sm:px-0">
+          <Card className="p-6 sm:p-8 bg-surface border border-border shadow-lg rounded-xl">
           {errorMsg && (
             <div className="mb-5 animate-fadeIn">
               <Alert type="danger" title={mode === 'login' ? 'Sign In Failed' : 'Action Failed'}>
@@ -171,7 +170,7 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
               <div>
                 <Input
                   label="Register Number / Email / Username"
-                  placeholder="e.g. 310624205188, student@gmail.com, or username"
+                  placeholder="e.g. 310624205188 or email@domain.com"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   leftIcon={<User className="w-4 h-4 text-text-muted" />}
@@ -221,10 +220,12 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
                 variant="primary"
                 fullWidth
                 isLoading={isLoading}
-                className="py-3 text-sm font-semibold rounded-xl shadow-md shadow-primary/20 transition-all hover:shadow-primary/30"
+                className="py-3 text-sm font-semibold rounded-pill shadow-sm"
               >
-                Sign In to Permitrack
-                <ArrowRight className="w-4 h-4 ml-2" />
+                <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
+                  <span>Sign In to Permitrack</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </span>
               </Button>
             </form>
           )}
@@ -255,10 +256,12 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
                 variant="primary"
                 fullWidth
                 isLoading={isLoading}
-                className="py-3 text-sm font-semibold rounded-xl"
+                className="py-3 text-sm font-semibold rounded-pill"
               >
-                Send Verification OTP
-                <ArrowRight className="w-4 h-4 ml-2" />
+                <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
+                  <span>Send Verification OTP</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </span>
               </Button>
 
               <div className="pt-2 text-center">
@@ -337,10 +340,12 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
                 variant="primary"
                 fullWidth
                 isLoading={isLoading}
-                className="py-3 text-sm font-semibold rounded-xl"
+                className="py-3 text-sm font-semibold rounded-pill"
               >
-                Reset Password
-                <CheckCircle2 className="w-4 h-4 ml-2" />
+                <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
+                  <span>Reset Password</span>
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                </span>
               </Button>
 
               <div className="flex items-center justify-between pt-2 text-xs text-text-muted">
@@ -369,12 +374,13 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
             </form>
           )}
         </Card>
-
-        {/* Footer info */}
-        <p className="mt-6 text-center text-[11px] text-text-muted">
-          Permitrack Security System • Encrypted End-to-End • RBAC Protected
-        </p>
+        </div>
       </div>
+
+      {/* Footer info */}
+      <p className="py-6 text-center text-[11px] text-text-muted">
+        Permitrack Security System • Encrypted End-to-End • RBAC Protected
+      </p>
     </div>
   );
 }

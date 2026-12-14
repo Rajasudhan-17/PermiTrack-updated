@@ -1,49 +1,59 @@
 export const tokens = {
   colors: {
     bg: {
-      DEFAULT: '#07151F',
-      secondary: '#0B1C27',
+      DEFAULT: '#F4F4F6',
+      secondary: '#ECECEF',
     },
     surface: {
-      DEFAULT: '#0F2432',
-      elevated: '#132B3A',
+      DEFAULT: '#FFFFFF',
+      elevated: '#F6F5FA',
+    },
+    hero: {
+      DEFAULT: '#211F26',
+      elevated: '#2F2C36',
+      pill: '#34313C',
     },
     primary: {
-      DEFAULT: '#22B8CF',
-      hover: '#35C7DD',
-      subtle: 'rgba(34, 184, 207, 0.12)',
+      DEFAULT: '#5D3EC1',
+      hover: '#4D30AB',
+      pastel: '#CBB6F8',
+      subtle: '#EFEAFE',
     },
     success: {
-      DEFAULT: '#32D583',
-      subtle: 'rgba(50, 213, 131, 0.12)',
+      DEFAULT: '#1F6F3A',
+      pastel: '#D3E7CE',
+      subtle: '#E5F2E2',
     },
     warning: {
-      DEFAULT: '#F5B942',
-      subtle: 'rgba(245, 185, 66, 0.12)',
+      DEFAULT: '#9E5116',
+      pastel: '#FBE3D3',
+      subtle: '#FDEEE4',
     },
     danger: {
-      DEFAULT: '#F04438',
-      subtle: 'rgba(240, 68, 56, 0.12)',
+      DEFAULT: '#C42E2A',
+      pastel: '#FBDAD8',
+      subtle: '#FCE9E8',
     },
     info: {
-      DEFAULT: '#4EA5FF',
-      subtle: 'rgba(78, 165, 255, 0.12)',
+      DEFAULT: '#166494',
+      pastel: '#CBEAFB',
+      subtle: '#E4F4FD',
     },
     text: {
-      primary: '#F4F8FB',
-      secondary: '#A7BAC7',
-      muted: '#718796',
+      primary: '#18171D',
+      secondary: '#52505A',
+      muted: '#74727E',
     },
     border: {
-      DEFAULT: 'rgba(255, 255, 255, 0.08)',
-      subtle: 'rgba(255, 255, 255, 0.04)',
-      hover: 'rgba(34, 184, 207, 0.35)',
+      DEFAULT: 'rgba(24, 23, 29, 0.08)',
+      subtle: 'rgba(24, 23, 29, 0.05)',
+      hover: 'rgba(93, 62, 193, 0.35)',
     },
   },
   typography: {
     fontFamily: {
-      base: "'Inter', system-ui, -apple-system, sans-serif",
-      display: "'Space Grotesk', 'Inter', system-ui, sans-serif",
+      base: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+      display: "'Plus Jakarta Sans', system-ui, sans-serif",
     },
     fontSize: {
       pageTitle: { desktop: '32px', tablet: '28px', mobile: '24px', weight: '700' },
@@ -67,15 +77,15 @@ export const tokens = {
     10: '64px',
   },
   radius: {
-    sm: '8px',     // small controls
-    md: '10px',    // inputs
-    lg: '16px',    // cards
-    xl: '20px',    // large containers
-    pill: '9999px',// badges, status, tags
+    sm: '10px',
+    md: '12px',
+    lg: '18px',
+    xl: '22px',
+    pill: '9999px',
   },
   shadows: {
-    sm: '0 4px 12px rgba(0, 0, 0, 0.15)',
-    md: '0 8px 24px rgba(0, 0, 0, 0.25)',
-    lg: '0 16px 40px rgba(0, 0, 0, 0.35)',
-  }
+    sm: '0 2px 10px rgba(20, 18, 30, 0.04)',
+    md: '0 8px 24px rgba(20, 18, 30, 0.06)',
+    lg: '0 16px 40px rgba(20, 18, 30, 0.10)',
+  },
 } as const;

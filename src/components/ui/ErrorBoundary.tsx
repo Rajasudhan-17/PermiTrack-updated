@@ -32,8 +32,8 @@ export class ErrorBoundary extends React.Component<
   render(): React.ReactNode {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#07151F] text-white flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-surface border border-border rounded-2xl p-6 space-y-4 text-center shadow-xl">
+        <div className="min-h-screen bg-bg text-text-primary flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-surface border border-border rounded-xl p-6 space-y-4 text-center shadow-lg">
             <h1 className="text-lg font-bold text-text-primary">Something went wrong</h1>
             <p className="text-xs text-text-muted leading-relaxed">
               {this.state.errorMessage || 'A UI error interrupted the current view.'}
@@ -41,7 +41,7 @@ export class ErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={this.handleReload}
-              className="px-4 py-2 rounded-lg bg-primary text-[#07151F] text-xs font-bold hover:opacity-90 transition-opacity"
+              className="px-5 py-2.5 rounded-pill bg-primary-pastel text-hero text-xs font-bold hover:bg-primary-pastel-hover transition-colors"
             >
               Reload Application
             </button>

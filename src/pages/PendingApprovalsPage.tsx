@@ -128,36 +128,41 @@ export const PendingApprovalsPage: React.FC<PendingApprovalsPageProps> = ({ init
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
+      {/* Page Header with Integrated Queue Tabs */}
       <PageHeader
         title="Pending Workflow Approvals"
         subtitle="Review and process student leave and On Duty requests with risk scoring analysis."
         badge={<Badge variant="warning">{pendingLeaves.length + pendingOds.length} Total Pending</Badge>}
+        heroContent={
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setActiveTab('leaves')}
+              className={`px-4 py-2 text-xs font-semibold rounded-pill transition-colors flex items-center gap-2 ${
+                activeTab === 'leaves'
+                  ? 'bg-primary-pastel text-hero shadow-sm'
+                  : 'bg-hero-elevated text-[#C6C3D0] hover:text-white border border-white/10'
+              }`}
+            >
+              <Clock className="w-4 h-4" />
+              Pending Leaves ({pendingLeaves.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('ods')}
+              className={`px-4 py-2 text-xs font-semibold rounded-pill transition-colors flex items-center gap-2 ${
+                activeTab === 'ods'
+                  ? 'bg-info-pastel text-hero shadow-sm'
+                  : 'bg-hero-elevated text-[#C6C3D0] hover:text-white border border-white/10'
+              }`}
+            >
+              <FileText className="w-4 h-4" />
+              Pending ODs ({pendingOds.length})
+            </button>
+          </div>
+        }
       />
 
-      {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-border pb-3">
-        <button
-          onClick={() => setActiveTab('leaves')}
-          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${
-            activeTab === 'leaves' ? 'bg-primary text-[#07151F]' : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          Pending Leaves ({pendingLeaves.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('ods')}
-          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${
-            activeTab === 'ods' ? 'bg-info text-[#07151F]' : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          <FileText className="w-4 h-4" />
-          Pending ODs ({pendingOds.length})
-        </button>
-      </div>
-
       {/* Items List */}
+      <div className="relative z-10">
       {itemsToDisplay.length === 0 ? (
         <EmptyState
           title="No Pending Approvals"
@@ -181,7 +186,7 @@ export const PendingApprovalsPage: React.FC<PendingApprovalsPageProps> = ({ init
                       {item.applicantName}
                       <span className="text-[10px] text-primary font-normal group-hover:underline">View Profile &rarr;</span>
                     </h4>
-                    <span className="text-xs text-text-muted">Roll No: {item.rollNumber} • ID: {item.id}</span>
+                    <span className="text-xs text-text-muted">Roll No: {item.rollNumber || 'N/A'} • ID: {item.id}</span>
                   </div>
                 </div>
 
@@ -245,19 +250,19 @@ export const PendingApprovalsPage: React.FC<PendingApprovalsPageProps> = ({ init
                     View Proof Document
                   </Button>
                 )}
-                <Button
-                  variant="danger"
-                  size="sm"
-                  icon={<XCircle className="w-4 h-4" />}
+                <button
+                  type="button"
                   onClick={() => {
                     setSelectedItem(item);
                     setReviewAction('REJECT');
                   }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 min-h-[42px] rounded-pill bg-danger-pastel text-danger hover:bg-[#F7C7C4] text-xs font-semibold transition-colors"
                 >
-                  Reject Request
-                </Button>
+                  <XCircle className="w-4 h-4 shrink-0" />
+                  <span>Reject Request</span>
+                </button>
                 <Button
-                  variant="primary"
+                  variant="mint"
                   size="sm"
                   icon={<CheckCircle2 className="w-4 h-4" />}
                   onClick={() => {
@@ -272,6 +277,7 @@ export const PendingApprovalsPage: React.FC<PendingApprovalsPageProps> = ({ init
           ))}
         </div>
       )}
+      </div>
 
       {/* Review Modal */}
       {selectedItem && reviewAction && (

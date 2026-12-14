@@ -55,30 +55,25 @@ export const UserMenu: React.FC<UserMenuProps> = ({
   const initial = getInitial(userName);
 
   return (
-    <div ref={menuRef} className={`relative inline-block ${className}`}>
+    <div ref={menuRef} className={`relative inline-flex items-center ${className}`}>
       {/* Trigger Pill */}
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-2.5 p-1.5 pl-2 pr-3 rounded-pill bg-surface-elevated hover:bg-[#1A384C] border border-border transition-all focus:outline-none focus:ring-2 focus:ring-primary/40 min-h-[44px]"
+        className="h-9 inline-flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-[#2C2A33] hover:bg-[#373440] transition-all outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-pastel/50"
         aria-label="User profile menu"
         aria-expanded={isOpen}
       >
-        {/* Avatar Circle */}
-        <div className="w-7 h-7 rounded-full bg-primary text-[#07151F] font-bold text-xs flex items-center justify-center shrink-0">
+        {/* Avatar Circle (28px inside 36px pill = 4px equal top/left/bottom inset) */}
+        <div className="w-7 h-7 rounded-full bg-primary-pastel text-hero font-bold text-[11px] flex items-center justify-center shrink-0">
           {initial}
         </div>
 
-        {/* Name & Role Text */}
-        <div className="hidden sm:flex flex-col text-left">
-          <span className="text-xs font-semibold text-text-primary leading-tight max-w-[120px] truncate">
-            {userName}
-          </span>
-          <span className="text-[10px] text-text-muted capitalize">
-            {userRole}
-          </span>
-        </div>
+        {/* Single-line User Name (MAGIX Style) */}
+        <span className="hidden sm:inline text-xs font-medium text-white max-w-[130px] truncate leading-none">
+          {userName}
+        </span>
 
-        <ChevronDown className="w-3.5 h-3.5 text-text-muted shrink-0" />
+        <ChevronDown className="w-3.5 h-3.5 text-[#A6A3B0] shrink-0" />
       </button>
 
       {/* Dropdown Menu */}

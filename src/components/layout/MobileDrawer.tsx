@@ -2,9 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import { 
   X, 
   LayoutDashboard, 
-  Calendar, 
-  PlusCircle, 
-  Briefcase, 
   CheckSquare, 
   Clock, 
   FileCheck, 
@@ -15,6 +12,12 @@ import {
   LogOut, 
   RefreshCw 
 } from 'lucide-react';
+import {
+  FancyLeaveIcon,
+  FancyOdIcon,
+  FancyApplyLeaveIcon,
+  FancyApplyOdIcon,
+} from '../ui/FancyIcons';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 
@@ -73,7 +76,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
     <div className="fixed inset-0 z-50 flex justify-end">
       {/* Dark Frosted Backdrop */}
       <div
-        className="fixed inset-0 bg-bg/80 backdrop-blur-sm transition-opacity animate-fadeIn"
+        className="fixed inset-0 bg-hero/60 backdrop-blur-sm transition-opacity animate-fadeIn"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -81,14 +84,16 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
       {/* Slide-over Panel */}
       <div className="relative w-full max-w-xs sm:max-w-sm bg-surface border-l border-border h-full flex flex-col z-10 shadow-xl overflow-y-auto animate-slideInRight">
         {/* Mobile Header */}
-        <div className="flex items-center justify-between p-4 border-b border-border">
+        <div className="flex items-center justify-between p-4 bg-hero text-white border-b border-white/10">
           <div className="flex items-center gap-2.5">
-            <img src="/static/logo.png" alt="Logo" className="w-7 h-7 object-contain" />
-            <span className="font-bold text-base text-text-primary font-display">Permitrack</span>
+            <div className="w-7 h-7 rounded-full bg-primary-pastel p-1 flex items-center justify-center">
+              <img src="/static/logo.png" alt="Logo" className="w-full h-full object-contain" />
+            </div>
+            <span className="font-bold text-base text-white font-display">PERMITRACK</span>
           </div>
           <button
             onClick={onClose}
-            className="p-2 text-text-muted hover:text-text-primary hover:bg-surface-elevated rounded-lg transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+            className="p-2 text-white/75 hover:text-white hover:bg-hero-pill rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center"
             aria-label="Close menu"
           >
             <X className="w-5 h-5" />
@@ -99,9 +104,9 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
         <a
           href="/profile"
           onClick={(e) => handleNavigate('/profile', e)}
-          className="p-4 border-b border-border bg-surface-elevated/40 flex items-center gap-3 hover:bg-surface-elevated transition-colors group cursor-pointer"
+          className="p-4 border-b border-border bg-surface-elevated flex items-center gap-3 hover:bg-bg-secondary transition-colors group cursor-pointer"
         >
-          <div className="w-10 h-10 rounded-full bg-primary text-[#07151F] font-bold text-sm flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform">
+          <div className="w-10 h-10 rounded-full bg-primary-pastel text-hero font-bold text-sm flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform">
             {userName ? userName[0].toUpperCase() : 'U'}
           </div>
           <div className="flex-1 min-w-0">
@@ -153,7 +158,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
                 onClick={(e) => handleNavigate('/my-leaves', e)}
                 className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors min-h-[44px]"
               >
-                <Calendar className="w-4 h-4 text-primary" />
+                <FancyLeaveIcon className="w-4 h-4 text-primary" />
                 <span>My Leaves</span>
               </a>
               <a
@@ -161,7 +166,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
                 onClick={(e) => handleNavigate('/apply-leave', e)}
                 className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors min-h-[44px]"
               >
-                <PlusCircle className="w-4 h-4 text-success" />
+                <FancyApplyLeaveIcon className="w-4 h-4 text-success" />
                 <span>Apply Leave</span>
               </a>
             </div>
@@ -178,7 +183,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
                 onClick={(e) => handleNavigate('/my-ods', e)}
                 className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors min-h-[44px]"
               >
-                <Briefcase className="w-4 h-4 text-primary" />
+                <FancyOdIcon className="w-4 h-4 text-primary" />
                 <span>My ODs</span>
               </a>
               <a
@@ -186,7 +191,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
                 onClick={(e) => handleNavigate('/apply-od', e)}
                 className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors min-h-[44px]"
               >
-                <PlusCircle className="w-4 h-4 text-info" />
+                <FancyApplyOdIcon className="w-4 h-4 text-info" />
                 <span>Apply OD</span>
               </a>
             </div>

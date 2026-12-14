@@ -35,24 +35,17 @@ export const StatCard: React.FC<StatCardProps> = ({
   return (
     <Card hoverable className={`flex flex-col gap-3 ${className}`}>
       <div className="flex items-center justify-between">
-        <span className="text-xs md:text-sm font-medium text-text-muted">{label}</span>
         {icon && (
-          <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${iconVariantClasses[variant]}`}>
+          <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${iconVariantClasses[variant]}`}>
             {icon}
           </div>
         )}
-      </div>
-
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-2xl sm:text-3xl md:text-4xl font-bold text-text-primary tracking-tight font-display">
-          {value}
-        </span>
         {trend && (
           <span
-            className={`text-xs font-semibold px-2 py-0.5 rounded-pill ${
+            className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-pill ${
               trend.positive
-                ? 'bg-success-subtle text-success'
-                : 'bg-danger-subtle text-danger'
+                ? 'bg-success-pastel text-success'
+                : 'bg-danger-pastel text-danger'
             }`}
           >
             {trend.text}
@@ -60,8 +53,15 @@ export const StatCard: React.FC<StatCardProps> = ({
         )}
       </div>
 
+      <div className="space-y-1">
+        <span className="text-xs font-medium text-text-muted block">{label}</span>
+        <span className="text-2xl sm:text-3xl font-bold text-text-primary tracking-tight font-display block">
+          {value}
+        </span>
+      </div>
+
       {subtitle && (
-        <span className="text-xs text-text-muted">{subtitle}</span>
+        <span className="text-[11px] text-text-muted">{subtitle}</span>
       )}
     </Card>
   );

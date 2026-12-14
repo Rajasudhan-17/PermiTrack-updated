@@ -1,10 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Calendar, 
-  Briefcase, 
   CheckCircle2, 
-  Clock, 
-  PlusCircle, 
   FileText, 
   AlertCircle, 
   ArrowUpRight, 
@@ -17,6 +14,12 @@ import {
   User,
   GraduationCap
 } from 'lucide-react';
+import {
+  FancyLeaveIcon,
+  FancyOdIcon,
+  FancyApplyLeaveIcon,
+  FancyApplyOdIcon,
+} from '../components/ui/FancyIcons';
 import {
   Button,
   Card,
@@ -327,275 +330,362 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
     }
   };
 
+  const totalRequestsCount = requestsData.length;
+  const pendingReqCount = requestsData.filter((r) => !['APPROVED', 'REJECTED'].includes(String(r.status).toUpperCase())).length;
+  const approvedReqCount = requestsData.filter((r) => String(r.status).toUpperCase() === 'APPROVED').length;
+  const absentPct = totalWorkingDays > 0 ? Math.max(0, 100 - attendancePercentage) : 0;
+
+  const [scheduleTab, setScheduleTab] = useState<'all' | 'pending'>('all');
+  const filteredSchedule =
+    scheduleTab === 'pending'
+      ? requestsData.filter((r) => !['APPROVED', 'REJECTED'].includes(String(r.status).toUpperCase()))
+      : requestsData;
+
+  const attendanceBars = [
+    { label: 'PRE', primary: totalWorkingDays > 0 ? Math.round((presentDays / totalWorkingDays) * 100) : 85, accent: 10 },
+    { label: 'OD', primary: totalWorkingDays > 0 ? Math.round(((odDays || 0) / totalWorkingDays) * 100) : 12, accent: 28 },
+    { label: 'LVE', primary: totalWorkingDays > 0 ? Math.round(((attendanceData.leaveDays || 0) / totalWorkingDays) * 100) : 8, accent: 22 },
+    { label: 'ABS', primary: totalWorkingDays > 0 ? Math.round((absentDays / totalWorkingDays) * 100) : 6, accent: 18 },
+    { label: 'ELG', primary: attendancePercentage, accent: Math.max(8, 100 - attendancePercentage) },
+    { label: 'MIN', primary: minRequiredPercentage, accent: 100 - minRequiredPercentage },
+  ];
+
+  const displayNotices =
+    activityData.length > 0
+      ? activityData.slice(0, 6).map((act) => ({
+          id: act.id,
+          badgeTop: act.type === 'leave_approved' ? 'LV' : 'OD',
+          badgeSub: 'UPD',
+          title: act.title,
+          detail: act.timestamp,
+        }))
+      : [
+          { id: 'n1', badgeTop: '80', badgeSub: 'MIN', title: 'Minimum Attendance', detail: `Maintain ${minRequiredPercentage}%+ working days` },
+          { id: 'n2', badgeTop: '24', badgeSub: 'HRS', title: 'OD Submission Rule', detail: 'Apply at least 24h before event' },
+          { id: 'n3', badgeTop: '2+', badgeSub: 'DAY', title: 'Medical Leave Proof', detail: 'Attach certificate for 2+ days' },
+          { id: 'n4', badgeTop: 'OD', badgeSub: 'CRD', title: 'OD Credit Policy', detail: 'Approved ODs add to attendance' },
+        ];
+
   return (
     <div className="space-y-6">
-      
-      {/* 1. HERO / COMPACT GREETING HEADER */}
-      <div className="bg-surface border border-border rounded-xl p-5 sm:p-6 shadow-sm relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-primary uppercase tracking-wider">
-              <GraduationCap className="w-4 h-4" />
-              <span>{user.department} • {user.semester}</span>
-            </div>
-            <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-text-primary font-display tracking-tight">
-              {getGreeting()}, {user.name} 👋
+
+      {/* 1. DARK HERO GREETING HEADER (Screenshot 1 MAGIX Style) */}
+      <div className="relative z-0 bg-hero text-white -mx-4 sm:-mx-6 lg:-mx-8 -mt-4 sm:-mt-6 lg:-mt-8 px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-20 sm:pb-24 mb-[-48px] sm:mb-[-56px]">
+        <div className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-screen bg-hero -z-10" />
+
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <p className="text-sm sm:text-base text-[#A6A3B0] font-normal">
+              Hello {user.name},
+            </p>
+            <h1 className="text-2xl sm:text-[32px] font-bold text-white font-display tracking-tight capitalize">
+              {getGreeting()}
             </h1>
-            <p className="text-xs sm:text-sm text-text-secondary">
-              Here is your attendance and OD request overview.
+            <p className="text-xs text-[#A6A3B0] pt-1">
+              {user.department} • Roll No: {user.rollNumber}
             </p>
           </div>
 
-          {/* Quick Action Buttons */}
-          <div className="flex items-center gap-3 shrink-0 pt-2 md:pt-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <Button
               variant="primary"
               size="md"
-              icon={<PlusCircle className="w-4 h-4" />}
+              icon={<FancyApplyLeaveIcon className="w-4 h-4" />}
               onClick={() => setApplyLeaveModal(true)}
             >
               Apply Leave
             </Button>
             <Button
-              variant="secondary"
+              variant="dark"
               size="md"
-              icon={<Briefcase className="w-4 h-4 text-info" />}
+              icon={<FancyApplyOdIcon className="w-4 h-4 text-info-pastel" />}
               onClick={() => setApplyOdModal(true)}
             >
               Apply OD
             </Button>
           </div>
         </div>
-
-        {/* Status Pills Row */}
-        <div className="mt-4 pt-4 border-t border-border/60 flex flex-wrap items-center gap-3 text-xs text-text-muted">
-          <div className="flex items-center gap-1.5 bg-bg-secondary px-3 py-1 rounded-pill border border-border">
-            <User className="w-3.5 h-3.5 text-text-secondary" />
-            <span className="text-text-primary font-medium">Roll No:</span> {user.rollNumber}
-          </div>
-          <div className="flex items-center gap-1.5 bg-bg-secondary px-3 py-1 rounded-pill border border-border">
-            <Clock className="w-3.5 h-3.5 text-primary" />
-            <span>Updated: {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-          </div>
-          <div className="flex items-center gap-1.5 bg-bg-secondary px-3 py-1 rounded-pill border border-border">
-            <Sparkles className="w-3.5 h-3.5 text-warning" />
-            <span>Academic Year 2025–2026</span>
-          </div>
-        </div>
       </div>
 
-      {/* DASHBOARD GRID: 2 COLUMNS ON DESKTOP */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* LEFT COLUMN (Span 2): Attendance Overview + OD Summary */}
-        <div className="lg:col-span-2 space-y-6">
-          
-          {/* 2. ATTENDANCE OVERVIEW CARD */}
-          <Card className="p-6">
-            <div className="flex items-center justify-between pb-4 border-b border-border/60 mb-5">
+      {/* ROW 1: 5 OVERLAPPING KPI CARDS (Screenshot 1 Layout) */}
+      <div className="relative z-10 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
+        <Card hoverable className="p-5 flex flex-col justify-between gap-4">
+          <div className="w-11 h-11 rounded-full bg-primary-subtle text-primary flex items-center justify-center">
+            <Calendar className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-xs font-medium text-text-muted block mb-1">Present Days</span>
+            <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">
+              {presentDays}
+              <span className="text-base font-normal text-text-muted">/{totalWorkingDays}</span>
+            </span>
+          </div>
+        </Card>
+
+        <Card hoverable className="p-5 flex flex-col justify-between gap-4">
+          <div className="w-11 h-11 rounded-full bg-info-subtle text-info flex items-center justify-center">
+            <FancyLeaveIcon className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-xs font-medium text-text-muted block mb-1">Leave Days</span>
+            <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">
+              {attendanceData.leaveDays || 0}
+              <span className="text-base font-normal text-text-muted">/{totalWorkingDays}</span>
+            </span>
+          </div>
+        </Card>
+
+        <Card hoverable className="p-5 flex flex-col justify-between gap-4">
+          <div className="w-11 h-11 rounded-full bg-success-subtle text-success flex items-center justify-center">
+            <FancyOdIcon className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-xs font-medium text-text-muted block mb-1">OD Credited</span>
+            <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">
+              {odDays || 0}
+              <span className="text-base font-normal text-text-muted">/{totalOd}</span>
+            </span>
+          </div>
+        </Card>
+
+        <Card hoverable className="p-5 flex flex-col justify-between gap-4">
+          <div className="w-11 h-11 rounded-full bg-warning-subtle text-warning flex items-center justify-center">
+            <TrendingUp className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-xs font-medium text-text-muted block mb-1">Attendance Rate</span>
+            <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">
+              {attendancePercentage}%
+            </span>
+          </div>
+        </Card>
+
+        {/* 5th Card: Donut Ring + 2-Dot Legend (Exact Screenshot 1 Card 5) */}
+        <Card hoverable className="col-span-2 md:col-span-1 p-4 sm:p-5 flex items-center justify-between gap-3">
+          <ProgressRing
+            value={attendancePercentage}
+            variant={isGoodStanding ? 'primary' : 'danger'}
+            size={84}
+            strokeWidth={9}
+          >
+            <span className="text-sm font-bold text-text-primary font-display leading-none">{totalWorkingDays}</span>
+            <span className="text-[9px] text-text-muted mt-0.5">Days</span>
+          </ProgressRing>
+          <div className="space-y-2 text-[11px]">
+            <div className="flex items-start gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-primary-pastel mt-1 shrink-0" />
               <div>
-                <h3 className="text-base font-semibold text-text-primary">Attendance Overview</h3>
-                <p className="text-xs text-text-muted">Live working day logging & eligibility status</p>
-              </div>
-              <Badge variant={isGoodStanding ? 'success' : 'warning'}>
-                {isGoodStanding ? 'Good Standing' : 'Below Minimum Threshold'}
-              </Badge>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 items-center">
-              {/* Progress Ring */}
-              <div className="flex flex-col items-center justify-center p-2 text-center">
-                <ProgressRing 
-                  value={attendancePercentage} 
-                  variant={isGoodStanding ? 'success' : 'danger'} 
-                  size={120} 
-                  strokeWidth={10}
-                >
-                  <span className="text-2xl font-bold text-text-primary font-display">{attendancePercentage}%</span>
-                  <span className="text-[10px] text-text-muted font-medium">Overall</span>
-                </ProgressRing>
-              </div>
-
-              {/* Stats Breakdown */}
-              <div className="sm:col-span-2 space-y-3">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-                  <div className="p-3 bg-bg-secondary rounded-lg border border-border/60">
-                    <div className="text-lg font-bold text-success font-display">{presentDays}</div>
-                    <div className="text-[11px] text-text-muted font-medium">Present</div>
-                  </div>
-                  <div className="p-3 bg-bg-secondary rounded-lg border border-border/60">
-                    <div className="text-lg font-bold text-info font-display">{odDays || 0}</div>
-                    <div className="text-[11px] text-text-muted font-medium">OD Days</div>
-                  </div>
-                  <div className="p-3 bg-bg-secondary rounded-lg border border-border/60">
-                    <div className="text-lg font-bold text-danger font-display">{absentDays}</div>
-                    <div className="text-[11px] text-text-muted font-medium">Absent</div>
-                  </div>
-                  <div className="p-3 bg-bg-secondary rounded-lg border border-border/60">
-                    <div className="text-lg font-bold text-text-primary font-display">{totalWorkingDays}</div>
-                    <div className="text-[11px] text-text-muted font-medium">Total Days</div>
-                  </div>
-                </div>
-
-                {/* 3. ATTENDANCE INSIGHT */}
-                <div className="p-3.5 bg-success-subtle/40 border border-success/20 rounded-lg flex items-start gap-2.5">
-                  <TrendingUp className="w-4 h-4 text-success shrink-0 mt-0.5" />
-                  <p className="text-xs text-text-primary leading-relaxed">
-                    <span className="font-semibold text-success">Attendance Insight: </span>
-                    {percentageDifference >= 0 ? (
-                      <>You are currently <span className="font-semibold">{percentageDifference}% above</span> the minimum required {minRequiredPercentage}% attendance threshold for semester exams.</>
-                    ) : (
-                      <>You are currently <span className="font-semibold">{Math.abs(percentageDifference)}% below</span> the minimum required {minRequiredPercentage}% attendance threshold.</>
-                    )}
-                  </p>
-                </div>
+                <div className="font-bold text-text-primary">{attendancePercentage}%</div>
+                <div className="text-text-muted leading-tight">Present</div>
               </div>
             </div>
-          </Card>
-
-          {/* 5. OD SUMMARY CARD */}
-          <Card className="p-5">
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">On Duty (OD) Summary</span>
-                <div className="w-8 h-8 rounded-lg bg-info-subtle text-info flex items-center justify-center">
-                  <Briefcase className="w-4 h-4" />
-                </div>
-              </div>
-
-              <div className="flex items-baseline gap-2 mb-3">
-                <span className="text-3xl font-bold text-text-primary font-display">{odSummaryData.approved}</span>
-                <span className="text-xs text-text-muted">Approved ODs ({totalOd} Total Applied)</span>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-border/50 text-center">
-                <div className="p-2 bg-bg-secondary rounded">
-                  <span className="text-xs font-bold text-success block">{odSummaryData.approved}</span>
-                  <span className="text-[10px] text-text-muted">Approved</span>
-                </div>
-                <div className="p-2 bg-bg-secondary rounded">
-                  <span className="text-xs font-bold text-warning block">{odSummaryData.pending}</span>
-                  <span className="text-[10px] text-text-muted">Pending</span>
-                </div>
-                <div className="p-2 bg-bg-secondary rounded">
-                  <span className="text-xs font-bold text-danger block">{odSummaryData.rejected}</span>
-                  <span className="text-[10px] text-text-muted">Rejected</span>
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          {/* 6. RECENT REQUESTS SECTION */}
-          <Card className="p-6">
-            <div className="flex items-center justify-between pb-4 border-b border-border/60 mb-4">
+            <div className="flex items-start gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-hero mt-1 shrink-0" />
               <div>
-                <h3 className="text-base font-semibold text-text-primary">Recent Applications & Workflow Status</h3>
-                <p className="text-xs text-text-muted">Track mentor, faculty, and HOD approval stages</p>
+                <div className="font-bold text-text-primary">{absentPct}%</div>
+                <div className="text-text-muted leading-tight">Absent</div>
               </div>
-              <a href="/my-leaves" className="text-xs font-semibold text-primary hover:underline flex items-center gap-1">
-                View All <ChevronRight className="w-3.5 h-3.5" />
-              </a>
             </div>
+          </div>
+        </Card>
+      </div>
 
-            {requestsData.length === 0 ? (
-              <EmptyState
-                title="No Active Requests"
-                description="You don't have any leave or OD requests currently waiting for approval."
-                action={{
-                  label: "Apply for Leave",
-                  onClick: () => setApplyLeaveModal(true),
-                  icon: <PlusCircle className="w-4 h-4" />
-                }}
-              />
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-border text-[11px] font-semibold text-text-muted uppercase tracking-wider">
-                      <th className="py-2.5 px-3">Type</th>
-                      <th className="py-2.5 px-3">Subject / Reason</th>
-                      <th className="py-2.5 px-3">Dates</th>
-                      <th className="py-2.5 px-3">Status</th>
-                      <th className="py-2.5 px-3">Approval Stage</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/40 text-xs">
-                    {requestsData.map((req) => (
-                      <tr key={req.id} className="hover:bg-surface-elevated/40 transition-colors">
-                        <td className="py-3 px-3">
-                          <span className={`inline-flex items-center gap-1.5 font-semibold ${
-                            req.type === 'leave' ? 'text-primary' : 'text-info'
-                          }`}>
-                            {req.type === 'leave' ? <Calendar className="w-3.5 h-3.5" /> : <Briefcase className="w-3.5 h-3.5" />}
-                            {req.type.toUpperCase()}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3">
-                          <div className="font-semibold text-text-primary">{req.title}</div>
-                          <div className="text-[11px] text-text-muted truncate max-w-[200px]">{req.reason}</div>
-                        </td>
-                        <td className="py-3 px-3 text-text-secondary whitespace-nowrap">
-                          {req.startDate} {req.endDate && req.endDate !== req.startDate ? `to ${req.endDate}` : ''}
-                        </td>
-                        <td className="py-3 px-3">
-                          <StatusBadge status={req.status} size="sm" />
-                        </td>
-                        <td className="py-3 px-3 text-text-muted text-[11px]">
-                          {req.currentStage}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
+      {/* ROW 2: ATTENDANCE OVERVIEW (CAPSULE BARS) + NOTICES & UPDATES (2-COL TILES) */}
+      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-5">
 
-        </div>
-
-        {/* RIGHT COLUMN (Span 1): Recent Activity Feed & Academic Info */}
-        <div className="space-y-6">
-          
-          {/* 8. RECENT ACTIVITY TIMELINE */}
-          <Card className="p-5">
-            <div className="flex items-center justify-between pb-3 border-b border-border/60 mb-4">
-              <h3 className="text-sm font-semibold text-text-primary">Recent Activity Feed</h3>
-              <Clock className="w-4 h-4 text-text-muted" />
+        {/* Left (7 cols): Attendance Overview Capsule Chart */}
+        <Card className="lg:col-span-7 p-6 flex flex-col justify-between gap-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-bold text-text-primary">Attendance Overview</h3>
+            <div className="flex items-center gap-4 text-[11px] text-text-muted">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-hero" /> Active
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-primary-pastel" /> Buffer
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-bg-secondary" /> Remaining
+              </span>
+              <span className="px-3 py-1 rounded-pill border border-border text-text-primary font-semibold">
+                {isGoodStanding ? 'Eligible' : 'Alert'}
+              </span>
             </div>
+          </div>
 
-            {activityData.length === 0 ? (
-              <div className="text-xs text-text-muted text-center py-6">
-                No recent activity recorded.
+          <div className="grid grid-cols-6 gap-3 sm:gap-5 items-end h-44 pt-2 px-1">
+            {attendanceBars.map((bar) => {
+              const pHeight = Math.max(14, Math.min(82, bar.primary));
+              const aHeight = Math.max(10, Math.min(100 - pHeight, bar.accent));
+              return (
+                <div key={bar.label} className="flex flex-col items-center gap-2 h-full justify-end">
+                  <div className="w-full max-w-[34px] flex-1 flex flex-col justify-end gap-1 rounded-2xl bg-bg-secondary/70 p-1 overflow-hidden">
+                    <div
+                      className="w-full rounded-full bg-primary-pastel transition-all duration-500"
+                      style={{ height: `${aHeight}%` }}
+                    />
+                    <div
+                      className="w-full rounded-full bg-hero transition-all duration-500"
+                      style={{ height: `${pHeight}%` }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-semibold text-text-muted tracking-wide">{bar.label}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="p-3 bg-surface-elevated rounded-md flex items-center justify-between gap-2 text-xs">
+            <span className="text-text-secondary">
+              {percentageDifference >= 0 ? (
+                <>Currently <strong className="text-success">{percentageDifference}% above</strong> required {minRequiredPercentage}% threshold</>
+              ) : (
+                <>Currently <strong className="text-danger">{Math.abs(percentageDifference)}% below</strong> required {minRequiredPercentage}% threshold</>
+              )}
+            </span>
+            <Badge variant={isGoodStanding ? 'success' : 'danger'} size="sm">
+              {isGoodStanding ? 'Good Standing' : 'Shortage Risk'}
+            </Badge>
+          </div>
+        </Card>
+
+        {/* Right (5 cols): Notices & Policy Tiles (Exact Screenshot 1 News & Events) */}
+        <Card className="lg:col-span-5 p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-base font-bold text-text-primary">Notices & Rules</h3>
+            <a href="/notifications" className="text-xs font-semibold text-primary hover:underline">
+              View All
+            </a>
+          </div>
+
+          <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3.5">
+            {displayNotices.map((item) => (
+              <div key={item.id} className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-md bg-surface-elevated flex flex-col items-center justify-center shrink-0 text-center">
+                  <span className="text-xs font-bold text-text-primary leading-none">{item.badgeTop}</span>
+                  <span className="text-[9px] font-semibold text-text-muted mt-0.5 uppercase">{item.badgeSub}</span>
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-text-primary truncate">{item.title}</h4>
+                  <p className="text-[11px] text-text-muted truncate mt-0.5">{item.detail}</p>
+                </div>
               </div>
-            ) : (
-              <div className="relative pl-4 space-y-4 before:absolute before:left-1.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-border">
-                {activityData.map((act) => (
-                  <div key={act.id} className="relative flex items-start gap-3 text-xs">
-                    <div className="absolute -left-4 top-1 w-2.5 h-2.5 rounded-full bg-primary ring-4 ring-surface" />
-                    <div>
-                      <p className="text-text-primary font-medium leading-normal">{act.title}</p>
-                      <span className="text-[10px] text-text-muted">{act.timestamp}</span>
+            ))}
+          </div>
+        </Card>
+      </div>
+
+      {/* ROW 3: 3-COLUMN BOTTOM GRID (Screenshot 1 Bottom Row) */}
+      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+        {/* Left (4 cols): Recent Applications */}
+        <Card className="lg:col-span-4 p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-base font-bold text-text-primary">Recent Applications</h3>
+            <a href="/my-leaves" className="text-xs font-semibold text-primary hover:underline flex items-center gap-0.5">
+              All <ChevronRight className="w-3.5 h-3.5" />
+            </a>
+          </div>
+
+          {requestsData.length === 0 ? (
+            <EmptyState
+              title="No Applications"
+              description="Submit a leave or OD application to track status here."
+              action={{
+                label: 'Apply Leave',
+                onClick: () => setApplyLeaveModal(true),
+                icon: <FancyApplyLeaveIcon className="w-4 h-4" />,
+              }}
+            />
+          ) : (
+            <div className="space-y-3">
+              {requestsData.slice(0, 4).map((req) => (
+                <div key={req.id} className="flex items-center justify-between gap-3 py-1.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                      req.type === 'leave' ? 'bg-primary-subtle text-primary' : 'bg-info-pastel text-info'
+                    }`}>
+                      {req.type === 'leave' ? <FancyLeaveIcon className="w-4 h-4" /> : <FancyOdIcon className="w-4 h-4" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-text-primary truncate">{req.title}</div>
+                      <div className="text-[11px] text-text-muted truncate">{req.startDate}</div>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </Card>
-
-          {/* Quick Helper Box */}
-          <Card className="p-5 bg-surface-elevated/40 space-y-3 border border-border">
-            <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-              <AlertCircle className="w-4 h-4 text-primary" />
-              <span>Leave & OD Policy Rules</span>
+                  <StatusBadge status={req.status} showIcon={false} size="sm" />
+                </div>
+              ))}
             </div>
-            <ul className="text-xs text-text-muted space-y-2 list-disc pl-4 leading-relaxed">
-              <li>Medical leaves require supporting certificates for 2+ days duration.</li>
-              <li>OD requests must be submitted at least 24 hours prior to event.</li>
-              <li>Attendance below 80% flags an automated alert to your mentor.</li>
-            </ul>
-          </Card>
+          )}
+        </Card>
 
-        </div>
+        {/* Middle (5 cols): Application Schedule Pills */}
+        <Card className="lg:col-span-5 p-6">
+          <div className="flex items-center justify-between mb-4 gap-2">
+            <h3 className="text-base font-bold text-text-primary">Leave & OD Timeline</h3>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setScheduleTab('all')}
+                className={`px-3 py-1 rounded-pill text-[11px] font-semibold transition-colors ${
+                  scheduleTab === 'all' ? 'bg-hero text-white' : 'border border-border text-text-secondary hover:bg-surface-elevated'
+                }`}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setScheduleTab('pending')}
+                className={`px-3 py-1 rounded-pill text-[11px] font-semibold transition-colors ${
+                  scheduleTab === 'pending' ? 'bg-hero text-white' : 'border border-border text-text-secondary hover:bg-surface-elevated'
+                }`}
+              >
+                Pending
+              </button>
+            </div>
+          </div>
+
+          {filteredSchedule.length === 0 ? (
+            <div className="text-xs text-text-muted text-center py-8">
+              No requests in this view.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {filteredSchedule.slice(0, 6).map((req) => (
+                <div key={req.id} className="p-2.5 rounded-pill border border-border bg-surface-elevated/40 flex items-center justify-between gap-2">
+                  <div className="min-w-0 pl-1">
+                    <div className="text-xs font-semibold text-text-primary truncate">{req.title}</div>
+                    <div className="text-[10px] text-text-muted truncate">{req.reason}</div>
+                  </div>
+                  <span className={`px-2.5 py-1 rounded-pill text-[10px] font-bold shrink-0 ${
+                    req.type === 'leave' ? 'bg-primary-subtle text-primary' : 'bg-info-pastel text-info'
+                  }`}>
+                    {req.startDate}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        {/* Right (3 cols): Request Overview Pastel Blocks (Exact Screenshot 1 Project Overview) */}
+        <Card className="lg:col-span-3 p-6 flex flex-col justify-between gap-3">
+          <h3 className="text-base font-bold text-text-primary">Request Overview</h3>
+          <div className="space-y-2.5">
+            <div className="p-4 rounded-md bg-primary-subtle">
+              <div className="text-xl font-bold text-text-primary font-display">{totalRequestsCount}</div>
+              <div className="text-xs text-text-secondary font-medium">Total Applications</div>
+            </div>
+            <div className="p-4 rounded-md bg-info-pastel">
+              <div className="text-xl font-bold text-text-primary font-display">{pendingReqCount}</div>
+              <div className="text-xs text-text-secondary font-medium">Pending Review</div>
+            </div>
+            <div className="p-4 rounded-md bg-success-pastel">
+              <div className="text-xl font-bold text-text-primary font-display">{approvedReqCount}</div>
+              <div className="text-xs text-text-secondary font-medium">Approved Requests</div>
+            </div>
+          </div>
+        </Card>
 
       </div>
 

@@ -103,20 +103,20 @@ export const NotificationMenu: React.FC<NotificationMenuProps> = ({
   };
 
   return (
-    <div ref={menuRef} className={`relative inline-block ${className}`}>
+    <div ref={menuRef} className={`relative inline-flex items-center ${className}`}>
       {/* Bell Trigger Button */}
       <button
         onClick={() => {
           if (!isOpen && !propsNotifications) fetchNotifications();
           setIsOpen(!isOpen);
         }}
-        className="relative p-2.5 rounded-full text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 min-h-[44px] min-w-[44px] flex items-center justify-center"
+        className="relative w-9 h-9 rounded-full bg-[#2C2A33] hover:bg-[#373440] text-[#C8C5D2] hover:text-white transition-colors outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-pastel/50 inline-flex items-center justify-center"
         aria-label="View notifications"
         aria-expanded={isOpen}
       >
-        <Bell className="w-5 h-5" />
+        <Bell className="w-4 h-4" />
         {computedUnread > 0 && (
-          <span className="absolute top-1.5 right-1.5 w-4 h-4 bg-primary text-[#07151F] text-[10px] font-bold rounded-full flex items-center justify-center animate-pulse">
+          <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 bg-primary-pastel text-hero text-[10px] font-bold rounded-full flex items-center justify-center shadow-sm">
             {computedUnread > 9 ? '9+' : computedUnread}
           </span>
         )}

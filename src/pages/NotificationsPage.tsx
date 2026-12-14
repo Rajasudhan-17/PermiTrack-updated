@@ -78,33 +78,38 @@ export const NotificationsPage: React.FC = () => {
         subtitle="View all system notifications, approval alerts, and attendance updates."
         badge={<Badge variant="primary">{notifications.filter(n => n.unread).length} Unread</Badge>}
         actions={
-          <Button variant="outline" size="sm" icon={<Check className="w-4 h-4" />} onClick={markAllAsRead}>
+          <Button variant="dark" size="sm" icon={<Check className="w-4 h-4" />} onClick={markAllAsRead}>
             Mark All as Read
           </Button>
         }
+        heroContent={
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setFilter('all')}
+              className={`px-4 py-1.5 text-xs font-semibold rounded-pill transition-colors ${
+                filter === 'all'
+                  ? 'bg-primary-pastel text-hero shadow-sm'
+                  : 'bg-hero-elevated text-[#C6C3D0] hover:text-white border border-white/10'
+              }`}
+            >
+              All Notifications ({notifications.length})
+            </button>
+            <button
+              onClick={() => setFilter('unread')}
+              className={`px-4 py-1.5 text-xs font-semibold rounded-pill transition-colors ${
+                filter === 'unread'
+                  ? 'bg-primary-pastel text-hero shadow-sm'
+                  : 'bg-hero-elevated text-[#C6C3D0] hover:text-white border border-white/10'
+              }`}
+            >
+              Unread ({notifications.filter((n) => n.unread).length})
+            </button>
+          </div>
+        }
       />
 
-      {/* Filters */}
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => setFilter('all')}
-          className={`px-3.5 py-1.5 text-xs font-semibold rounded-pill transition-colors ${
-            filter === 'all' ? 'bg-primary text-[#07151F]' : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          All Notifications ({notifications.length})
-        </button>
-        <button
-          onClick={() => setFilter('unread')}
-          className={`px-3.5 py-1.5 text-xs font-semibold rounded-pill transition-colors ${
-            filter === 'unread' ? 'bg-primary text-[#07151F]' : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
-          }`}
-        >
-          Unread ({notifications.filter((n) => n.unread).length})
-        </button>
-      </div>
-
       {/* List Container */}
+      <div className="relative z-10">
       {filteredNotifications.length === 0 ? (
         <EmptyState
           title="No Notifications"
@@ -152,6 +157,7 @@ export const NotificationsPage: React.FC = () => {
           ))}
         </Card>
       )}
+      </div>
     </div>
   );
 };

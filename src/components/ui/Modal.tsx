@@ -47,7 +47,7 @@ export const Modal: React.FC<ModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-bg/80 backdrop-blur-sm animate-fadeIn">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-hero/60 backdrop-blur-sm animate-fadeIn">
       {/* Backdrop click handler */}
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 

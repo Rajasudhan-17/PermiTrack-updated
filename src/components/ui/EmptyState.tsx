@@ -22,7 +22,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   className = '',
 }) => {
   return (
-    <div className={`flex flex-col items-center justify-center text-center p-8 border border-dashed border-border rounded-lg bg-surface/50 ${className}`}>
+    <div className={`flex flex-col items-center justify-center text-center p-8 border border-dashed border-border rounded-lg bg-surface shadow-sm ${className}`}>
       <div className="w-12 h-12 rounded-full bg-surface-elevated flex items-center justify-center text-text-muted mb-3">
         {icon || <FolderOpen className="w-6 h-6" />}
       </div>

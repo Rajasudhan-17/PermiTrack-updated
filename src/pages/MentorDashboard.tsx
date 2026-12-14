@@ -1,15 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Users, 
-  Clock, 
-  CheckCircle2, 
-  AlertTriangle, 
-  ShieldCheck, 
+import {
+  Users,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
   ArrowRight,
   TrendingUp,
-  FileCheck
 } from 'lucide-react';
-import { Card, PageHeader, Badge, Button, StatCard, LoadingState } from '../components/ui';
+import { Card, PageHeader, Badge, Button, ProgressRing, LoadingState } from '../components/ui';
 import { studentsApi, StudentRosterItem } from '../api/students';
 import { leavesApi } from '../api/leaves';
 import { StudentDetailModal } from '../components/StudentDetailModal';
@@ -31,7 +29,7 @@ export const MentorDashboard: React.FC<MentorDashboardProps> = ({ onNavigate }) 
       leavesApi.getPendingQueue().catch(() => ({ pending_leaves: [], pending_ods: [] })),
     ])
       .then(([rosterData, pendingData]) => {
-        setStudents(rosterData);
+        setStudents(Array.isArray(rosterData) ? rosterData : []);
         const totalPending = (pendingData.pending_leaves?.length || 0) + (pendingData.pending_ods?.length || 0);
         setPendingCount(totalPending);
       })
@@ -41,6 +39,7 @@ export const MentorDashboard: React.FC<MentorDashboardProps> = ({ onNavigate }) 
   const totalStudents = students.length;
   const goodStandingCount = students.filter((s) => s.attendance.percentage >= 75).length;
   const shortageCount = students.filter((s) => s.attendance.percentage < 70).length;
+  const compliantPct = totalStudents > 0 ? Math.round((goodStandingCount / totalStudents) * 100) : 100;
 
   if (loading) {
     return (
@@ -52,63 +51,103 @@ export const MentorDashboard: React.FC<MentorDashboardProps> = ({ onNavigate }) 
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <PageHeader
-        title="Student Mentor Dashboard"
+        eyebrow="Mentor Portal,"
+        title="Good Morning"
         subtitle="Monitor assigned mentee academic standing, review leave applications, and provide guidance."
-        badge={<Badge variant="primary">{totalStudents} Assigned Mentees</Badge>}
         actions={
           <Button
             variant="primary"
             icon={<Clock className="w-4 h-4" />}
             onClick={() => onNavigate('/pending-leaves')}
           >
-            Review Pending Queue ({pendingCount})
+            Review Pending ({pendingCount})
           </Button>
         }
       />
 
-      {/* Stats Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          label="Assigned Mentees"
-          value={totalStudents}
-          subtitle="Total students mentored"
-          icon={<Users className="w-5 h-5 text-primary" />}
-        />
-        <StatCard
-          label="Good Standing (>=75%)"
-          value={goodStandingCount}
-          subtitle="Compliant attendance"
-          icon={<CheckCircle2 className="w-5 h-5 text-success" />}
-        />
-        <StatCard
-          label="Shortage Risk (<70%)"
-          value={shortageCount}
-          subtitle="Mentee shortage alerts"
-          icon={<AlertTriangle className="w-5 h-5 text-danger" />}
-        />
-        <StatCard
-          label="Pending Approvals"
-          value={pendingCount}
-          subtitle="Awaiting mentor review"
-          icon={<Clock className="w-5 h-5 text-warning" />}
-        />
+      {/* Row 1: 5 Overlapping KPI Cards */}
+      <div className="relative z-10 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
+        <Card hoverable className="p-5 flex flex-col justify-between gap-4">
+          <div className="w-11 h-11 rounded-full bg-primary-subtle text-primary flex items-center justify-center">
+            <Users className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-xs font-medium text-text-muted block mb-1">Assigned Mentees</span>
+            <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">
+              {totalStudents}
+              <span className="text-base font-normal text-text-muted">/{totalStudents}</span>
+            </span>
+          </div>
+        </Card>
+
+        <Card hoverable className="p-5 flex flex-col justify-between gap-4">
+          <div className="w-11 h-11 rounded-full bg-success-subtle text-success flex items-center justify-center">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-xs font-medium text-text-muted block mb-1">Good Standing</span>
+            <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">
+              {goodStandingCount}
+              <span className="text-base font-normal text-text-muted">/{totalStudents}</span>
+            </span>
+          </div>
+        </Card>
+
+        <Card hoverable className="p-5 flex flex-col justify-between gap-4">
+          <div className="w-11 h-11 rounded-full bg-danger-subtle text-danger flex items-center justify-center">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-xs font-medium text-text-muted block mb-1">Shortage Risk</span>
+            <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">{shortageCount}</span>
+          </div>
+        </Card>
+
+        <Card hoverable className="p-5 flex flex-col justify-between gap-4">
+          <div className="w-11 h-11 rounded-full bg-warning-subtle text-warning flex items-center justify-center">
+            <Clock className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-xs font-medium text-text-muted block mb-1">Pending Approvals</span>
+            <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">{pendingCount}</span>
+          </div>
+        </Card>
+
+        <Card hoverable className="col-span-2 md:col-span-1 p-4 sm:p-5 flex items-center justify-between gap-3">
+          <ProgressRing value={compliantPct} variant="primary" size={84} strokeWidth={9}>
+            <span className="text-sm font-bold text-text-primary font-display leading-none">{totalStudents}</span>
+            <span className="text-[9px] text-text-muted mt-0.5">Mentees</span>
+          </ProgressRing>
+          <div className="space-y-2 text-[11px]">
+            <div className="flex items-start gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-primary-pastel mt-1 shrink-0" />
+              <div>
+                <div className="font-bold text-text-primary">{compliantPct}%</div>
+                <div className="text-text-muted leading-tight">Compliant</div>
+              </div>
+            </div>
+            <div className="flex items-start gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-hero mt-1 shrink-0" />
+              <div>
+                <div className="font-bold text-text-primary">{100 - compliantPct}%</div>
+                <div className="text-text-muted leading-tight">Needs Care</div>
+              </div>
+            </div>
+          </div>
+        </Card>
       </div>
 
       {/* Action Shortcuts */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Card
-          className="p-5 border-l-4 border-l-primary hover:bg-surface-elevated/40 transition-colors cursor-pointer group"
-          onClick={() => onNavigate('/students')}
-        >
+      <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Card hoverable className="p-5 cursor-pointer group" onClick={() => onNavigate('/students')}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="p-3 rounded-xl bg-primary-subtle text-primary group-hover:scale-105 transition-transform">
-                <Users className="w-6 h-6" />
+              <div className="p-3 rounded-full bg-primary-subtle text-primary group-hover:scale-105 transition-transform">
+                <Users className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-bold text-sm text-text-primary group-hover:text-primary transition-colors">Mentee Directory & Profiles</h4>
+                <h4 className="font-bold text-sm text-text-primary">Mentee Directory & Profiles</h4>
                 <p className="text-xs text-text-muted mt-0.5">Inspect detailed attendance, leave, and OD logs</p>
               </div>
             </div>
@@ -116,17 +155,14 @@ export const MentorDashboard: React.FC<MentorDashboardProps> = ({ onNavigate }) 
           </div>
         </Card>
 
-        <Card
-          className="p-5 border-l-4 border-l-warning hover:bg-surface-elevated/40 transition-colors cursor-pointer group"
-          onClick={() => onNavigate('/pending-leaves')}
-        >
+        <Card hoverable className="p-5 cursor-pointer group" onClick={() => onNavigate('/pending-leaves')}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="p-3 rounded-xl bg-warning-subtle text-warning group-hover:scale-105 transition-transform">
-                <Clock className="w-6 h-6" />
+              <div className="p-3 rounded-full bg-warning-subtle text-warning group-hover:scale-105 transition-transform">
+                <Clock className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-bold text-sm text-text-primary group-hover:text-warning transition-colors">Pending Mentee Approvals</h4>
+                <h4 className="font-bold text-sm text-text-primary">Pending Mentee Approvals</h4>
                 <p className="text-xs text-text-muted mt-0.5">{pendingCount} requests in your queue</p>
               </div>
             </div>
@@ -135,63 +171,43 @@ export const MentorDashboard: React.FC<MentorDashboardProps> = ({ onNavigate }) 
         </Card>
       </div>
 
-      {/* Mentees Roster Table */}
-      <Card className="overflow-hidden p-0">
-        <div className="p-4 bg-surface-elevated/40 border-b border-border flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Users className="w-5 h-5 text-primary" />
-            <h3 className="font-bold text-sm text-text-primary">Assigned Mentees Roster & Attendance Standing</h3>
+      {/* Mentees Roster Table + Summary Blocks */}
+      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <Card className="lg:col-span-9 overflow-hidden p-0">
+          <div className="p-5 border-b border-border flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-primary" />
+              <h3 className="font-bold text-sm text-text-primary">Assigned Mentees Roster</h3>
+            </div>
+            <Badge variant="primary" size="sm">{totalStudents} Mentees</Badge>
           </div>
-          <Badge variant="primary">{students.length} Total</Badge>
-        </div>
 
-        {students.length === 0 ? (
-          <div className="p-8 text-center text-xs text-text-muted">
-            No mentees assigned to your account.
-          </div>
-        ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-surface-elevated/20 border-b border-border text-[11px] font-semibold text-text-muted uppercase">
+              <thead className="bg-surface-elevated border-b border-border text-[11px] font-semibold text-text-muted uppercase">
                 <tr>
                   <th className="py-3 px-4">Student Name</th>
-                  <th className="py-3 px-4">Register No</th>
-                  <th className="py-3 px-4">Class Group</th>
+                  <th className="py-3 px-4">Roll Number</th>
                   <th className="py-3 px-4">Attendance Standing</th>
-                  <th className="py-3 px-4">Leaves / ODs</th>
+                  <th className="py-3 px-4 text-center">Leaves / ODs</th>
                   <th className="py-3 px-4 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/40">
+              <tbody className="divide-y divide-border">
                 {students.map((s) => (
-                  <tr key={s.id} className="hover:bg-surface-elevated/30 transition-colors">
+                  <tr key={s.id} className="hover:bg-surface-elevated/60 transition-colors">
                     <td className="py-3 px-4 font-semibold text-text-primary">{s.full_name || s.username}</td>
                     <td className="py-3 px-4 text-text-muted font-mono">{s.register_number}</td>
-                    <td className="py-3 px-4 text-text-secondary">{s.class_group}</td>
                     <td className="py-3 px-4">
-                      <div className="flex items-center gap-2">
-                        <span className={`font-bold ${
-                          s.attendance.percentage >= 75 ? 'text-success' : s.attendance.percentage >= 70 ? 'text-warning' : 'text-danger'
-                        }`}>
-                          {s.attendance.percentage}%
-                        </span>
-                        <Badge
-                          variant={s.attendance.percentage >= 75 ? 'success' : s.attendance.percentage >= 70 ? 'warning' : 'danger'}
-                          size="sm"
-                        >
-                          {s.attendance.percentage >= 75 ? 'Good Standing' : s.attendance.percentage >= 70 ? 'Borderline' : 'Shortage Alert'}
-                        </Badge>
-                      </div>
+                      <Badge variant={s.attendance.percentage >= 75 ? 'success' : s.attendance.percentage >= 70 ? 'warning' : 'danger'} size="sm">
+                        {s.attendance.percentage}%
+                      </Badge>
                     </td>
-                    <td className="py-3 px-4 text-text-muted">
+                    <td className="py-3 px-4 text-center text-text-secondary">
                       {s.leaves_count} Leaves • {s.ods_count} ODs
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setViewingStudentId(s.id)}
-                      >
+                      <Button variant="primary" size="sm" onClick={() => setViewingStudentId(s.id)}>
                         View Profile
                       </Button>
                     </td>
@@ -200,10 +216,27 @@ export const MentorDashboard: React.FC<MentorDashboardProps> = ({ onNavigate }) 
               </tbody>
             </table>
           </div>
-        )}
-      </Card>
+        </Card>
 
-      {/* Student Detail Modal */}
+        <Card className="lg:col-span-3 p-6 flex flex-col justify-between gap-3">
+          <h3 className="text-base font-bold text-text-primary">Mentee Overview</h3>
+          <div className="space-y-2.5">
+            <div className="p-4 rounded-md bg-primary-subtle">
+              <div className="text-xl font-bold text-text-primary font-display">{totalStudents}</div>
+              <div className="text-xs text-text-secondary font-medium">Total Mentees</div>
+            </div>
+            <div className="p-4 rounded-md bg-success-pastel">
+              <div className="text-xl font-bold text-text-primary font-display">{goodStandingCount}</div>
+              <div className="text-xs text-text-secondary font-medium">Good Standing</div>
+            </div>
+            <div className="p-4 rounded-md bg-warning-pastel">
+              <div className="text-xl font-bold text-text-primary font-display">{pendingCount}</div>
+              <div className="text-xs text-text-secondary font-medium">Pending Approvals</div>
+            </div>
+          </div>
+        </Card>
+      </div>
+
       <StudentDetailModal
         studentId={viewingStudentId}
         isOpen={viewingStudentId !== null}

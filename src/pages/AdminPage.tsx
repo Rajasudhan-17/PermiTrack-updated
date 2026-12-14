@@ -463,7 +463,7 @@ export const AdminPage: React.FC = () => {
         actions={
           <div className="flex items-center gap-2">
             <Button
-              variant="outline"
+              variant="dark"
               icon={<RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />}
               onClick={() => void refreshActiveTab()}
             >
@@ -481,13 +481,15 @@ export const AdminPage: React.FC = () => {
       />
 
       {errorMsg && (
-        <Alert type="danger" title="Administrative Error">
-          {errorMsg}
-        </Alert>
+        <div className="relative z-10">
+          <Alert type="danger" title="Administrative Error">
+            {errorMsg}
+          </Alert>
+        </div>
       )}
 
       {/* Metric Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="relative z-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <StatCard label="Total Users" value={stats?.total_users ?? users.length} icon={<Users className="w-4 h-4" />} variant="primary" />
         <StatCard label="Students" value={stats?.total_students ?? studentsList.length} variant="info" />
         <StatCard label="Faculty" value={stats?.total_faculty ?? facultyList.length} variant="success" />
@@ -497,7 +499,7 @@ export const AdminPage: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1.5 border-b border-border pb-3 overflow-x-auto">
+      <div className="relative z-10 flex items-center gap-1.5 border-b border-border pb-3 overflow-x-auto">
         {[
           { id: 'users', label: 'User Registry', icon: Users },
           { id: 'departments', label: 'Departments', icon: Building },
@@ -513,10 +515,10 @@ export const AdminPage: React.FC = () => {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-all whitespace-nowrap ${
+              className={`flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-pill transition-all whitespace-nowrap ${
                 isActive
-                  ? 'bg-primary text-[#07151F] shadow-sm'
-                  : 'bg-surface-elevated text-text-secondary hover:text-text-primary hover:bg-surface-hover'
+                  ? 'bg-primary-pastel text-hero shadow-sm'
+                  : 'bg-surface border border-border text-text-secondary hover:text-text-primary hover:bg-surface-elevated'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />

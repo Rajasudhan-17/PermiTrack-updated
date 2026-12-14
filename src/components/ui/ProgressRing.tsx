@@ -14,37 +14,37 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
   value,
   max = 100,
   size = 80,
-  strokeWidth = 8,
+  strokeWidth = 10,
   variant = 'primary',
   children,
   className = '',
 }) => {
-  const percentage = Math.min(100, Math.max(0, (value / max) * 100));
+  const percentage = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (percentage / 100) * circumference;
 
   const strokeColors = {
-    primary: '#22B8CF',
-    success: '#32D583',
-    warning: '#F5B942',
-    danger: '#F04438',
-    info: '#4EA5FF',
+    primary: '#CBB6F8',
+    success: '#9ED298',
+    warning: '#F5C49F',
+    danger: '#F29D9A',
+    info: '#9AD6F5',
   };
 
   return (
     <div className={`relative inline-flex items-center justify-center ${className}`} style={{ width: size, height: size }}>
       <svg width={size} height={size} className="transform -rotate-90">
-        {/* Track */}
+        {/* Charcoal Base Ring Track (MAGIX Donut Look) */}
         <circle
           cx={size / 2}
           cy={size / 2}
           r={radius}
-          stroke="rgba(255, 255, 255, 0.08)"
+          stroke="#232128"
           strokeWidth={strokeWidth}
           fill="transparent"
         />
-        {/* Progress */}
+        {/* Pastel Progress Arc */}
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -60,7 +60,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
       </svg>
       <div className="absolute flex flex-col items-center justify-center text-center">
         {children || (
-          <span className="text-sm font-bold text-text-primary">{Math.round(percentage)}%</span>
+          <span className="text-sm font-bold text-text-primary font-display">{Math.round(percentage)}%</span>
         )}
       </div>
     </div>

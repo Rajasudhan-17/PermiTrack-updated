@@ -85,7 +85,7 @@ export const ApplyLeavePage: React.FC<{
         subtitle="Submit your leave application for mentor, faculty, and HOD approval."
         actions={
           <Button
-            variant="ghost"
+            variant="dark"
             icon={<ArrowLeft className="w-4 h-4" />}
             onClick={onBack || (() => window.location.href = '/my-leaves')}
           >
@@ -95,13 +95,15 @@ export const ApplyLeavePage: React.FC<{
       />
 
       {errorMsg && (
-        <Alert type="danger" title="Validation Error" onClose={() => setErrorMsg(null)}>
-          {errorMsg}
-        </Alert>
+        <div className="relative z-10">
+          <Alert type="danger" title="Validation Error" onClose={() => setErrorMsg(null)}>
+            {errorMsg}
+          </Alert>
+        </div>
       )}
 
       {/* Main Form Card */}
-      <Card className="p-6 sm:p-8">
+      <Card className="relative z-10 p-6 sm:p-8">
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <Select

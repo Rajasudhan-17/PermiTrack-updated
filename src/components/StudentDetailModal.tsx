@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
   User, 
-  Calendar, 
-  Briefcase, 
   CheckCircle2, 
   Clock, 
   XCircle, 
@@ -13,6 +11,7 @@ import {
   TrendingUp, 
   AlertTriangle 
 } from 'lucide-react';
+import { FancyLeaveIcon, FancyOdIcon } from './ui/FancyIcons';
 import { Modal, Badge, LoadingState } from './ui';
 import { studentsApi, StudentDetailPayload } from '../api/students';
 
@@ -88,7 +87,7 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
           {/* Top Student Banner Info */}
           <div className="bg-surface-elevated/40 border border-border rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-primary text-[#07151F] font-bold text-lg flex items-center justify-center shrink-0 shadow-sm">
+              <div className="w-12 h-12 rounded-full bg-primary-pastel text-hero font-bold text-lg flex items-center justify-center shrink-0 shadow-sm">
                 {detailData.student.full_name[0].toUpperCase()}
               </div>
               <div>
@@ -131,9 +130,9 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
           <div className="flex items-center gap-2 border-b border-border pb-2">
             <button
               onClick={() => setActiveTab('overview')}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-pill transition-colors flex items-center gap-2 ${
                 activeTab === 'overview'
-                  ? 'bg-primary text-[#07151F]'
+                  ? 'bg-primary-pastel text-hero'
                   : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
               }`}
             >
@@ -142,24 +141,24 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('leaves')}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-pill transition-colors flex items-center gap-2 ${
                 activeTab === 'leaves'
-                  ? 'bg-primary text-[#07151F]'
+                  ? 'bg-primary-pastel text-hero'
                   : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
               }`}
             >
-              <Calendar className="w-3.5 h-3.5" />
+              <FancyLeaveIcon className="w-3.5 h-3.5" />
               Leaves History ({detailData.leaves.length})
             </button>
             <button
               onClick={() => setActiveTab('ods')}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors flex items-center gap-2 ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-pill transition-colors flex items-center gap-2 ${
                 activeTab === 'ods'
-                  ? 'bg-primary text-[#07151F]'
+                  ? 'bg-primary-pastel text-hero'
                   : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
               }`}
             >
-              <Briefcase className="w-3.5 h-3.5" />
+              <FancyOdIcon className="w-3.5 h-3.5" />
               ODs History ({detailData.ods.length})
             </button>
           </div>

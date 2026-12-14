@@ -13,12 +13,12 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(({
   ...props
 }, ref) => {
   const variantClasses = {
-    default: "bg-surface border border-border",
-    elevated: "bg-surface-elevated border border-border/80 shadow-md",
-    bordered: "bg-transparent border border-border",
+    default: "bg-surface border border-border shadow-sm",
+    elevated: "bg-surface border border-border shadow-md",
+    bordered: "bg-surface-elevated/60 border border-border",
   };
 
-  const hoverClass = hoverable ? "transition-all duration-200 hover:border-primary/40 hover:shadow-md" : "";
+  const hoverClass = hoverable ? "transition-all duration-200 hover:border-primary/35 hover:shadow-md" : "";
 
   return (
     <div
@@ -34,13 +34,13 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(({
 Card.displayName = 'Card';
 
 export const CardHeader = ({ children, className = '' }: { children: React.ReactNode; className?: string }) => (
-  <div className={`flex items-center justify-between pb-3 mb-3 border-b border-border/50 ${className}`}>
+  <div className={`flex items-center justify-between pb-3 mb-3 border-b border-border ${className}`}>
     {children}
   </div>
 );
 
 export const CardTitle = ({ children, className = '' }: { children: React.ReactNode; className?: string }) => (
-  <h3 className="text-lg font-semibold text-text-primary tracking-tight">{children}</h3>
+  <h3 className={`text-lg font-semibold text-text-primary tracking-tight ${className}`}>{children}</h3>
 );
 
 export const CardContent = ({ children, className = '' }: { children: React.ReactNode; className?: string }) => (
@@ -48,7 +48,7 @@ export const CardContent = ({ children, className = '' }: { children: React.Reac
 );
 
 export const CardFooter = ({ children, className = '' }: { children: React.ReactNode; className?: string }) => (
-  <div className={`pt-3 mt-4 border-t border-border/50 flex items-center justify-between ${className}`}>
+  <div className={`pt-3 mt-4 border-t border-border flex items-center justify-between ${className}`}>
     {children}
   </div>
 );

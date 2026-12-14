@@ -106,7 +106,7 @@ export const FacultyAttendancePage: React.FC = () => {
         badge={<Badge variant="primary" className="font-semibold">ATTENDANCE CONTROL</Badge>}
         actions={
           <Button
-            variant="outline"
+            variant="dark"
             size="sm"
             icon={<RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />}
             onClick={() => void loadAttendanceSheet()}
@@ -118,21 +118,25 @@ export const FacultyAttendancePage: React.FC = () => {
       />
 
       {errorMsg && (
-        <Alert type="danger" title="Attendance Error">
-          {errorMsg}
-        </Alert>
+        <div className="relative z-10">
+          <Alert type="danger" title="Attendance Error">
+            {errorMsg}
+          </Alert>
+        </div>
       )}
 
       {/* No Class Assigned Warning */}
       {!isLoading && classGroups.length === 0 && (
-        <Alert type="warning" title="No Class Groups Available">
-          No class groups were found for attendance logging. If you are an Administrator, please ensure class groups are created in Admin Tools.
-        </Alert>
+        <div className="relative z-10">
+          <Alert type="warning" title="No Class Groups Available">
+            No class groups were found for attendance logging. If you are an Administrator, please ensure class groups are created in Admin Tools.
+          </Alert>
+        </div>
       )}
 
       {/* Class Selection Controls */}
       {classGroups.length > 0 && (
-        <Card className="p-4 sm:p-6 space-y-6">
+        <Card className="relative z-10 p-4 sm:p-6 space-y-6">
           <form onSubmit={handleSave} className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Select
@@ -187,9 +191,9 @@ export const FacultyAttendancePage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleStatusChange(student.student_id, 'PRESENT')}
-                              className={`px-2.5 py-1 rounded text-[11px] font-bold transition-colors ${
+                              className={`px-3 py-1 rounded-pill text-[11px] font-bold transition-colors ${
                                 student.status === 'PRESENT'
-                                  ? 'bg-success text-[#07151F]'
+                                  ? 'bg-success-pastel text-success border border-[#BED9B8]'
                                   : 'bg-surface-elevated text-text-muted hover:text-text-primary'
                               }`}
                             >
@@ -198,9 +202,9 @@ export const FacultyAttendancePage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleStatusChange(student.student_id, 'ABSENT')}
-                              className={`px-2.5 py-1 rounded text-[11px] font-bold transition-colors ${
+                              className={`px-3 py-1 rounded-pill text-[11px] font-bold transition-colors ${
                                 student.status === 'ABSENT'
-                                  ? 'bg-danger text-white'
+                                  ? 'bg-danger-pastel text-danger border border-[#F4C2BF]'
                                   : 'bg-surface-elevated text-text-muted hover:text-text-primary'
                               }`}
                             >
@@ -209,9 +213,9 @@ export const FacultyAttendancePage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleStatusChange(student.student_id, 'LEAVE')}
-                              className={`px-2.5 py-1 rounded text-[11px] font-bold transition-colors ${
+                              className={`px-3 py-1 rounded-pill text-[11px] font-bold transition-colors ${
                                 student.status === 'LEAVE'
-                                  ? 'bg-warning text-[#07151F]'
+                                  ? 'bg-warning-pastel text-warning border border-[#F4D0B8]'
                                   : 'bg-surface-elevated text-text-muted hover:text-text-primary'
                               }`}
                             >
@@ -220,9 +224,9 @@ export const FacultyAttendancePage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleStatusChange(student.student_id, 'OD')}
-                              className={`px-2.5 py-1 rounded text-[11px] font-bold transition-colors ${
+                              className={`px-3 py-1 rounded-pill text-[11px] font-bold transition-colors ${
                                 student.status === 'OD'
-                                  ? 'bg-info text-[#07151F]'
+                                  ? 'bg-info-pastel text-info border border-[#B6DDF5]'
                                   : 'bg-surface-elevated text-text-muted hover:text-text-primary'
                               }`}
                             >

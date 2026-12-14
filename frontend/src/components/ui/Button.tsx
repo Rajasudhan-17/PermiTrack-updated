@@ -2,7 +2,7 @@ import React from 'react';
 import { Loader2 } from 'lucide-react';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
+  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'mint' | 'dark';
   size?: 'sm' | 'md' | 'lg';
   isLoading?: boolean;
   icon?: React.ReactNode;
@@ -20,20 +20,22 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(({
   className = '',
   ...props
 }, ref) => {
-  // Base classes with min 44px touch target (py-2 px-4 minimum h-[44px])
-  const baseClasses = "inline-flex items-center justify-center font-medium rounded-sm transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary/50 disabled:opacity-50 disabled:cursor-not-allowed select-none min-h-[44px]";
-  
+  const baseClasses =
+    "inline-flex items-center justify-center font-semibold rounded-pill transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary-pastel/70 disabled:opacity-50 disabled:cursor-not-allowed select-none min-h-[42px]";
+
   const variantClasses = {
-    primary: "bg-primary text-[#07151F] hover:bg-primary-hover active:bg-[#1DA1B7] font-semibold shadow-sm",
-    secondary: "bg-surface-elevated text-text-primary hover:bg-[#1A384C] active:bg-[#112635] border border-border",
-    outline: "border border-border text-text-primary hover:border-primary/50 hover:bg-primary-subtle active:bg-primary/20",
-    ghost: "text-text-secondary hover:text-text-primary hover:bg-surface-elevated active:bg-surface",
-    danger: "bg-danger text-white hover:bg-[#D9382C] active:bg-[#B82B20] font-semibold shadow-sm",
+    primary: "bg-primary-pastel text-hero hover:bg-primary-pastel-hover active:bg-[#B297F4] shadow-sm",
+    secondary: "bg-surface-elevated text-text-primary hover:bg-[#EAE7F5] active:bg-[#DFDAF0] border border-border",
+    outline: "bg-surface border border-border text-text-primary hover:border-primary/40 hover:bg-surface-elevated active:bg-bg-secondary",
+    ghost: "text-text-secondary hover:text-text-primary hover:bg-surface-elevated active:bg-bg-secondary",
+    danger: "bg-danger text-white hover:bg-[#AE2723] active:bg-[#96201D] shadow-sm",
+    mint: "bg-success-pastel text-success hover:bg-[#C3DEC0] active:bg-[#B4D4B1]",
+    dark: "bg-hero-elevated text-white hover:bg-hero-pill active:bg-hero border border-white/15 shadow-sm",
   };
 
   const sizeClasses = {
-    sm: "px-3 py-1.5 text-xs gap-1.5 min-h-[38px]",
-    md: "px-4 py-2.5 text-sm gap-2 min-h-[44px]",
+    sm: "px-3.5 py-1.5 text-xs gap-1.5 min-h-[36px]",
+    md: "px-5 py-2.5 text-sm gap-2 min-h-[42px]",
     lg: "px-6 py-3 text-base gap-2.5 min-h-[48px]",
   };
 

@@ -190,10 +190,10 @@ export const ProfilePage: React.FC = () => {
       )}
 
       {/* Main Profile Info Card */}
-      <Card className="p-6 sm:p-8 space-y-6">
+      <Card className="relative z-10 p-6 sm:p-8 space-y-6">
         {/* User Top Row */}
         <div className="flex items-center gap-4 pb-6 border-b border-border">
-          <div className="w-16 h-16 rounded-full bg-primary text-[#07151F] font-bold text-2xl flex items-center justify-center shrink-0 shadow-sm">
+          <div className="w-16 h-16 rounded-full bg-primary-pastel text-hero font-bold text-2xl flex items-center justify-center shrink-0 shadow-sm">
             {(profileDisplay.fullName && profileDisplay.fullName.length > 0) ? profileDisplay.fullName[0].toUpperCase() : 'U'}
           </div>
           <div>

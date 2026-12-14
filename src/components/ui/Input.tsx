@@ -47,7 +47,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(({
           ref={ref}
           id={generatedId}
           disabled={disabled}
-          className={`w-full min-h-[44px] bg-bg-secondary text-text-primary placeholder:text-text-muted text-sm rounded-md border px-3.5 py-2.5 transition-all outline-none disabled:opacity-50 disabled:cursor-not-allowed ${leftIcon ? 'pl-10' : ''} ${rightIcon ? 'pr-10' : ''} ${stateClasses} ${className}`}
+          className={`w-full min-h-[44px] bg-surface text-text-primary placeholder:text-text-muted text-sm rounded-md border px-3.5 py-2.5 transition-all outline-none disabled:opacity-50 disabled:cursor-not-allowed ${leftIcon ? 'pl-10' : ''} ${rightIcon ? 'pr-10' : ''} ${stateClasses} ${className}`}
           {...props}
         />
         {rightIcon && (

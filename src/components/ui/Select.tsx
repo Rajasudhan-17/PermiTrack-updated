@@ -44,7 +44,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(({
           ref={ref}
           id={generatedId}
           disabled={disabled}
-          className={`w-full min-h-[44px] appearance-none bg-bg-secondary text-text-primary text-sm rounded-md border px-3.5 py-2.5 pr-10 transition-all outline-none disabled:opacity-50 disabled:cursor-not-allowed ${stateClasses} ${className}`}
+          className={`w-full min-h-[42px] appearance-none bg-none bg-surface text-text-primary text-xs sm:text-sm rounded-pill border pl-4 pr-9 py-2 transition-all outline-none whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed [&::-ms-expand]:hidden ${stateClasses} ${className}`}
           {...props}
         >
           {children || options.map((opt) => (

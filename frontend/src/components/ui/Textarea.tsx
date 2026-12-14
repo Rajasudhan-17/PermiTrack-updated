@@ -35,7 +35,7 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(({
         id={generatedId}
         disabled={disabled}
         rows={rows}
-        className={`w-full bg-bg-secondary text-text-primary placeholder:text-text-muted text-sm rounded-md border px-3.5 py-2.5 transition-all outline-none resize-y disabled:opacity-50 disabled:cursor-not-allowed ${stateClasses} ${className}`}
+        className={`w-full bg-surface text-text-primary placeholder:text-text-muted text-sm rounded-md border px-3.5 py-2.5 transition-all outline-none resize-y disabled:opacity-50 disabled:cursor-not-allowed ${stateClasses} ${className}`}
         {...props}
       />
       {error ? (
