@@ -9,6 +9,7 @@ import { LoginPage } from '../pages/LoginPage';
 import { notificationsApi, profileApi } from '../api/profile';
 import { studentsApi } from '../api/students';
 import { authApi } from '../api/auth';
+import { adminApi } from '../api/admin';
 import { leavesApi } from '../api/leaves';
 import { App } from '../App';
 
@@ -169,5 +170,52 @@ describe('PermiTrack frontend hardening smoke suite', () => {
     expect(pendingSpy).toHaveBeenCalled();
     expect(dashboardSpy).not.toHaveBeenCalled();
     expect(screen.queryByText(/Apply for Leave/i)).toBeNull();
+  });
+
+  it('opens Admin Create User modal and Assign Mentor tab when clicked from sidebar navigation', async () => {
+    localStorage.setItem('permitrack_api_token', 'admin-smoke-token');
+    window.history.pushState({}, '', '/');
+
+    vi.spyOn(profileApi, 'getProfile').mockResolvedValue({
+      id: 1,
+      username: 'admin_user',
+      full_name: 'System Admin',
+      email: 'admin@example.com',
+      role: 'admin',
+    });
+    vi.spyOn(notificationsApi, 'getNotifications').mockResolvedValue([]);
+    vi.spyOn(adminApi, 'getStats').mockResolvedValue({
+      total_users: 1,
+      total_students: 0,
+      total_faculty: 0,
+      total_departments: 0,
+      total_classes: 0,
+      total_leaves: 0,
+      total_ods: 0,
+    });
+    vi.spyOn(adminApi, 'getUsersPage').mockResolvedValue({
+      items: [],
+      pagination: { page: 1, per_page: 25, total: 0, pages: 1 },
+    });
+    vi.spyOn(adminApi, 'getUsers').mockResolvedValue([]);
+    vi.spyOn(adminApi, 'getDepartments').mockResolvedValue([]);
+    vi.spyOn(adminApi, 'getClasses').mockResolvedValue([]);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('System Administration & Registry')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: 'Create User' }));
+    await waitFor(() => {
+      expect(screen.getByText('Create New User Account')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: 'Assign Mentor' }));
+    await waitFor(() => {
+      expect(screen.getByText('Assign Student Mentor')).toBeTruthy();
+    });
+    expect(screen.queryByText('Create New User Account')).toBeNull();
   });
 });

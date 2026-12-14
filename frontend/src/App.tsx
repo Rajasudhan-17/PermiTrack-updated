@@ -203,10 +203,10 @@ export function App() {
             </div>
           );
         }
-        return <AdminPage />;
+        return <AdminPage routePath={currentPath} onNavigate={navigate} />;
       default:
         if (userRole === 'admin') {
-          return <AdminPage />;
+          return <AdminPage routePath={currentPath} onNavigate={navigate} />;
         }
         if (userRole === 'faculty') {
           return <FacultyDashboard onNavigate={navigate} />;

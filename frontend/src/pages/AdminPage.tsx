@@ -40,8 +40,15 @@ import {
 } from '../api/admin';
 import type { PaginationMeta } from '../api/students';
 
-export const AdminPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'users' | 'departments' | 'classes' | 'assignments' | 'leaves' | 'ods' | 'logs'>('users');
+export interface AdminPageProps {
+  routePath?: string;
+  onNavigate?: (path: string) => void;
+}
+
+export const AdminPage: React.FC<AdminPageProps> = ({ routePath = '/admin', onNavigate }) => {
+  const [activeTab, setActiveTab] = useState<'users' | 'departments' | 'classes' | 'assignments' | 'leaves' | 'ods' | 'logs'>(() =>
+    routePath === '/admin/assign-mentor' ? 'assignments' : 'users'
+  );
   
   // Data states
   const [stats, setStats] = useState<AdminStats | null>(null);
@@ -239,11 +246,30 @@ export const AdminPage: React.FC = () => {
   }, [activeTab, loadedDatasets]);
 
   useEffect(() => {
+    if (routePath === '/admin/create-user') {
+      setActiveTab('users');
+      setCreateUserModal(true);
+    } else if (routePath === '/admin/assign-mentor') {
+      setCreateUserModal(false);
+      setActiveTab('assignments');
+    } else if (routePath === '/admin') {
+      setCreateUserModal(false);
+    }
+  }, [routePath]);
+
+  useEffect(() => {
     if (createUserModal || createClassModal) {
       if (!loadedDatasets.departments) void loadDepartments();
       if (createUserModal && !loadedDatasets.classes) void loadClasses();
     }
   }, [createUserModal, createClassModal, loadedDatasets]);
+
+  const closeCreateUserModal = () => {
+    setCreateUserModal(false);
+    if (routePath === '/admin/create-user' && onNavigate) {
+      onNavigate('/admin');
+    }
+  };
 
   const handleToggleBlock = async (u: AdminUser) => {
     try {
@@ -293,7 +319,7 @@ export const AdminPage: React.FC = () => {
         father_name: newUser.father_name || undefined
       });
       setToastMsg(res.message);
-      setCreateUserModal(false);
+      closeCreateUserModal();
       setNewUser({
         full_name: '', username: '', email: '', password: '', role: 'student',
         department_id: '', class_group_id: '', register_number: '', date_of_birth: '', father_name: ''
@@ -1057,7 +1083,7 @@ export const AdminPage: React.FC = () => {
       {/* MODAL: Create User */}
       <Modal
         isOpen={createUserModal}
-        onClose={() => setCreateUserModal(false)}
+        onClose={closeCreateUserModal}
         title="Create New User Account"
         description="Fill in user details and assign role parameters."
       >
@@ -1109,7 +1135,7 @@ export const AdminPage: React.FC = () => {
           )}
 
           <div className="flex justify-end gap-2 pt-3 border-t border-border">
-            <Button variant="ghost" type="button" onClick={() => setCreateUserModal(false)}>Cancel</Button>
+            <Button variant="ghost" type="button" onClick={closeCreateUserModal}>Cancel</Button>
             <Button variant="primary" type="submit" isLoading={isSubmitting}>Create User Account</Button>
           </div>
         </form>
