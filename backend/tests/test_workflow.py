@@ -195,7 +195,9 @@ def test_single_final_email_policy_and_html_template(app, seed_data, monkeypatch
     assert approved_mail["recipients"] == [student.email]
     assert approved_mail["html"] is not None
     assert "Application Details" in approved_mail["html"]
-    assert "#4C2A85" in approved_mail["html"]
+    assert "#172B78" in approved_mail["html"]
+    assert "#16A34A" in approved_mail["html"]
+    assert "<svg" in approved_mail["html"]
     assert "APPROVED" in approved_mail["html"]
     assert "Academic Leave" in approved_mail["html"]
     assert "Conference" in approved_mail["html"]
@@ -244,8 +246,8 @@ def test_forgot_password_otp_sends_immediately_and_resets_password(app, client, 
     assert len(sent_messages) == 1
     msg = sent_messages[0]
     assert msg["recipients"] == [student.email]
-    assert "Password Reset OTP" in msg["body"]
-    assert msg["html"] is not None and "#211F26" in msg["html"]
+    assert "Password Reset OTP" in msg["body"] or "reset the password" in msg["body"]
+    assert msg["html"] is not None and "#172B78" in msg["html"] and "<svg" in msg["html"]
 
     match = re.search(r"OTP Code:\s*(\d{6})", msg["body"])
     assert match is not None
@@ -271,4 +273,30 @@ def test_forgot_password_otp_sends_immediately_and_resets_password(app, client, 
         json={"username": student.username, "password": "NewSecurePassword123"},
     )
     assert new_login.status_code == 200
+
+
+def test_all_enterprise_notification_variants_and_xss_escaping(app):
+    from leave_app.services.email_templates import NOTIFICATION_VARIANTS, build_notification_email
+
+    with app.app_context():
+        assert len(NOTIFICATION_VARIANTS) == 11
+        for variant_key, meta in NOTIFICATION_VARIANTS.items():
+            subject, text_body, html_body = build_notification_email(
+                variant=variant_key,
+                subject=f"Test {meta['category']}",
+                recipient_name="Student <script>alert(1)</script>",
+                intro_prefix="Status update: ",
+                intro_highlight=meta["badge"],
+                intro_suffix=" in PermiTrack.",
+                rows=[
+                    {"icon": "user", "icon_color": "#2563EB", "label": "Reference", "value": "REF-101"},
+                ],
+                notice_lines=["Automated institutional notice."],
+            )
+            assert subject == f"Test {meta['category']}"
+            assert meta["badge"] in text_body
+            assert "#172B78" in html_body
+            assert "<svg" in html_body
+            assert "<script>" not in html_body
+            assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_body
 
