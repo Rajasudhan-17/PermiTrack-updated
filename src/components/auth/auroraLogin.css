@@ -1,0 +1,313 @@
+/* Scoped styles & GPU-friendly animations for PermiTrack Cinematic Aurora Orbital Login */
+
+.pt-login-root {
+  --mx: 0;
+  --my: 0;
+  font-family: 'Manrope', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+}
+
+.pt-font-sora {
+  font-family: 'Sora', 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+/* Slow, smooth atmospheric aurora drift */
+@keyframes ptAuroraDriftA {
+  0%, 100% {
+    transform: translate3d(-4%, -2%, 0) scale(1) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(5%, 4%, 0) scale(1.08) rotate(8deg);
+  }
+}
+
+@keyframes ptAuroraDriftB {
+  0%, 100% {
+    transform: translate3d(3%, 3%, 0) scale(1.04) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-5%, -4%, 0) scale(0.96) rotate(-10deg);
+  }
+}
+
+@keyframes ptAuroraWave {
+  0%, 100% {
+    transform: translate3d(-6%, 0, 0) skewX(-12deg) scaleY(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(6%, -3%, 0) skewX(-8deg) scaleY(1.12);
+    opacity: 0.62;
+  }
+}
+
+/* Orbital rings & floating glass sphere */
+@keyframes ptOrbitSpinSlow {
+  from {
+    transform: rotateZ(0deg);
+  }
+  to {
+    transform: rotateZ(360deg);
+  }
+}
+
+@keyframes ptOrbitSpinReverse {
+  from {
+    transform: rotateZ(360deg);
+  }
+  to {
+    transform: rotateZ(0deg);
+  }
+}
+
+@keyframes ptFloatSphere {
+  0%, 100% {
+    transform: translate3d(0, -6px, 0);
+  }
+  50% {
+    transform: translate3d(0, 8px, 0);
+  }
+}
+
+@keyframes ptPulseGlow {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes ptParticleRise {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.9);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate3d(6px, -16px, 0) scale(1.15);
+    opacity: 0.8;
+  }
+}
+
+@keyframes ptProgressShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+/* Coordinated entrance animations */
+@keyframes ptFadeUpIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ptScalePopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ptSlideCardIn {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ptErrorShake {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-6px, 0, 0);
+  }
+  40% {
+    transform: translate3d(6px, 0, 0);
+  }
+  60% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  80% {
+    transform: translate3d(3px, 0, 0);
+  }
+}
+
+.pt-aurora-a {
+  animation: ptAuroraDriftA 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pt-aurora-b {
+  animation: ptAuroraDriftB 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pt-aurora-wave {
+  animation: ptAuroraWave 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.pt-pointer-glow {
+  transform: translate3d(calc(var(--mx) * 28px), calc(var(--my) * 22px), 0);
+  transition: transform 0.25s ease-out;
+  will-change: transform;
+}
+
+.pt-orbital-parallax {
+  transform: perspective(1100px)
+    rotateY(calc(var(--mx) * 5deg))
+    rotateX(calc(var(--my) * -5deg))
+    translate3d(calc(var(--mx) * 10px), calc(var(--my) * 10px), 0);
+  transition: transform 0.22s ease-out;
+  will-change: transform;
+}
+
+.pt-card-parallax {
+  transform: perspective(1200px)
+    rotateY(calc(var(--mx) * -1.4deg))
+    rotateX(calc(var(--my) * 1.4deg));
+  transition: transform 0.25s ease-out;
+  will-change: transform;
+}
+
+.pt-sphere-float {
+  animation: ptFloatSphere 7.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pt-glow-pulse {
+  animation: ptPulseGlow 6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.pt-orbit-spin-slow {
+  animation: ptOrbitSpinSlow 26s linear infinite;
+  will-change: transform;
+}
+
+.pt-orbit-spin-medium {
+  animation: ptOrbitSpinReverse 20s linear infinite;
+  will-change: transform;
+}
+
+.pt-orbit-spin-outer {
+  animation: ptOrbitSpinSlow 34s linear infinite;
+  will-change: transform;
+}
+
+.pt-particle {
+  animation: ptParticleRise var(--p-dur, 7s) ease-in-out infinite;
+  animation-delay: var(--p-delay, 0s);
+  will-change: transform, opacity;
+}
+
+.pt-shimmer-bar {
+  animation: ptProgressShimmer 3.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+.pt-enter-logo {
+  animation: ptScalePopIn 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.pt-enter-line-1 {
+  animation: ptFadeUpIn 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both;
+}
+
+.pt-enter-line-2 {
+  animation: ptFadeUpIn 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.24s both;
+}
+
+.pt-enter-line-3 {
+  animation: ptFadeUpIn 0.65s cubic-bezier(0.16, 1, 0.3, 1) 0.34s both;
+}
+
+.pt-enter-orbital {
+  animation: ptScalePopIn 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.3s both;
+}
+
+.pt-enter-card {
+  animation: ptSlideCardIn 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.22s both;
+}
+
+.pt-enter-stagger-1 {
+  animation: ptFadeUpIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.34s both;
+}
+
+.pt-enter-stagger-2 {
+  animation: ptFadeUpIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.42s both;
+}
+
+.pt-enter-stagger-3 {
+  animation: ptFadeUpIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.5s both;
+}
+
+.pt-enter-stagger-4 {
+  animation: ptFadeUpIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.58s both;
+}
+
+.pt-error-shake {
+  animation: ptErrorShake 0.4s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Fine SVG film-grain atmosphere */
+.pt-noise-overlay {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  opacity: 0.045;
+  mix-blend-mode: overlay;
+}
+
+/* Accessibility: honor user reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .pt-aurora-a,
+  .pt-aurora-b,
+  .pt-aurora-wave,
+  .pt-sphere-float,
+  .pt-glow-pulse,
+  .pt-orbit-spin-slow,
+  .pt-orbit-spin-medium,
+  .pt-orbit-spin-outer,
+  .pt-particle,
+  .pt-shimmer-bar,
+  .pt-enter-logo,
+  .pt-enter-line-1,
+  .pt-enter-line-2,
+  .pt-enter-line-3,
+  .pt-enter-orbital,
+  .pt-enter-card,
+  .pt-enter-stagger-1,
+  .pt-enter-stagger-2,
+  .pt-enter-stagger-3,
+  .pt-enter-stagger-4,
+  .pt-error-shake {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .pt-pointer-glow,
+  .pt-orbital-parallax,
+  .pt-card-parallax {
+    transform: none !important;
+    transition: none !important;
+  }
+}

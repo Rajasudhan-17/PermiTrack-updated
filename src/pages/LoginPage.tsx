@@ -1,7 +1,15 @@
-import React, { useState } from 'react';
-import { Card, Button, Input, Alert, Toast } from '../components/ui';
-import { Shield, Lock, User, KeyRound, ArrowRight, ArrowLeft, Eye, EyeOff, Mail, CheckCircle2, RefreshCw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import { authApi } from '../api/auth';
+import '../components/auth/auroraLogin.css';
+import {
+  AuroraBackground,
+  BrandHeader,
+  HeroContent,
+  OrbitalScene,
+  HeroSystemFooter,
+  AuthenticationCard,
+  AuthMode,
+} from '../components/auth';
 
 interface LoginPageProps {
   onLoginSuccess: (user: {
@@ -15,12 +23,11 @@ interface LoginPageProps {
 
 export function LoginPage({ onLoginSuccess }: LoginPageProps) {
   // Mode: 'login' | 'forgot' | 'verify'
-  const [mode, setMode] = useState<'login' | 'forgot' | 'verify'>('login');
+  const [mode, setMode] = useState<AuthMode>('login');
 
   // Sign in state
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
 
   // Forgot / OTP reset state
   const [resetIdentifier, setResetIdentifier] = useState('');
@@ -28,18 +35,68 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showNewPassword, setShowNewPassword] = useState(false);
 
   // Common UI state
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [errorShakeKey, setErrorShakeKey] = useState(0);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // Subtle GPU-friendly pointer parallax using CSS custom properties (no React re-renders)
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof window === 'undefined') return;
+
+    const reducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) return;
+
+    let rafId = 0;
+    let nextX = 0;
+    let nextY = 0;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      nextX = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+      nextY = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(() => {
+          el.style.setProperty('--mx', nextX.toFixed(4));
+          el.style.setProperty('--my', nextY.toFixed(4));
+          rafId = 0;
+        });
+      }
+    };
+
+    const handlePointerLeave = () => {
+      el.style.setProperty('--mx', '0');
+      el.style.setProperty('--my', '0');
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    document.addEventListener('mouseleave', handlePointerLeave);
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      document.removeEventListener('mouseleave', handlePointerLeave);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  const triggerError = (msg: string) => {
+    setErrorMsg(msg);
+    setErrorShakeKey((k) => k + 1);
+  };
 
   // Handle Login Submit
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username || !password) {
-      setErrorMsg('Please enter both username and password.');
+    if (!username.trim() || !password) {
+      triggerError('Please enter both username and password.');
       return;
     }
 
@@ -48,10 +105,13 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
     setSuccessMsg(null);
 
     try {
-      const res = await authApi.login(username, password);
+      const res = await authApi.login(username.trim(), password);
       onLoginSuccess(res.user);
     } catch (err: any) {
-      setErrorMsg(err.message || 'Invalid username or password. Please verify your credentials and try again.');
+      triggerError(
+        err.message ||
+          'Invalid username or password. Please verify your credentials and try again.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -61,7 +121,7 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
   const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetIdentifier.trim()) {
-      setErrorMsg('Please enter your email, username, or roll number.');
+      triggerError('Please enter your email, username, or roll number.');
       return;
     }
 
@@ -75,7 +135,7 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
       setSuccessMsg(res.message || 'OTP code sent to your registered email address.');
       setMode('verify');
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to send OTP code. Please verify your username or email.');
+      triggerError(err.message || 'Failed to send OTP code. Please verify your username or email.');
     } finally {
       setIsLoading(false);
     }
@@ -85,17 +145,17 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!otp.trim() || !newPassword || !confirmPassword) {
-      setErrorMsg('Please fill in all OTP and password fields.');
+      triggerError('Please fill in all OTP and password fields.');
       return;
     }
 
     if (newPassword.length < 6) {
-      setErrorMsg('New password must be at least 6 characters long.');
+      triggerError('New password must be at least 6 characters long.');
       return;
     }
 
     if (newPassword !== confirmPassword) {
-      setErrorMsg('New password and confirmation password do not match.');
+      triggerError('New password and confirmation password do not match.');
       return;
     }
 
@@ -117,270 +177,93 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
       setNewPassword('');
       setConfirmPassword('');
     } catch (err: any) {
-      setErrorMsg(err.message || 'Invalid or expired OTP code. Please check and try again.');
+      triggerError(err.message || 'Invalid or expired OTP code. Please check and try again.');
     } finally {
       setIsLoading(false);
     }
   };
 
+  const handleModeChange = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    if (nextMode === 'forgot' && username.trim()) {
+      setResetIdentifier(username.trim());
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-bg flex flex-col justify-between select-none">
-      {/* Top Dark Charcoal Header Band (MAGIX Hybrid Theme) */}
-      <div>
-        <div className="bg-hero text-white pt-10 sm:pt-14 pb-24 sm:pb-28 px-4">
-          <div className="sm:mx-auto sm:w-full sm:max-w-md text-center space-y-3">
-            <div className="inline-flex items-center justify-center w-14 h-14 bg-primary-pastel rounded-full shadow-md p-2.5">
-              <img src="/static/logo.png" alt="Permitrack Logo" className="w-full h-full object-contain" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-extrabold text-white tracking-tight font-display">
-                Permitrack
-              </h1>
-              <p className="mt-1 text-xs text-[#A6A3B0] font-medium">
-                Academic Leave & Off-Duty Portal
-              </p>
+    <div
+      ref={rootRef}
+      className="pt-login-root min-h-screen w-full overflow-x-hidden bg-[#F5F4F7] lg:grid lg:grid-cols-[58fr_42fr]"
+    >
+      {/* ===================================================================== */}
+      {/* LEFT REGION (58% Desktop / Compact Obsidian Hero Mobile)              */}
+      {/* ===================================================================== */}
+      <section
+        aria-label="Permitrack Institutional Experience"
+        className="relative flex flex-col justify-between overflow-hidden bg-[#17151D] px-6 py-7 text-white sm:px-10 sm:py-9 lg:min-h-screen lg:px-12 lg:py-10 xl:px-16"
+      >
+        <AuroraBackground />
+
+        <div className="relative z-10 flex h-full flex-col justify-between gap-5 lg:gap-8">
+          <BrandHeader />
+
+          <div className="my-auto flex flex-col justify-center gap-4 py-1 md:grid md:grid-cols-[1.2fr_0.8fr] md:items-center md:gap-4 lg:flex lg:flex-col lg:items-stretch lg:gap-4 xl:gap-6">
+            <HeroContent />
+            {/* Full 3D Orbital Visualization on Desktop; compact side-by-side scale on Tablet */}
+            <div className="hidden md:flex md:justify-center md:-my-10 md:scale-[0.7] lg:my-0 lg:block lg:scale-100">
+              <OrbitalScene />
             </div>
           </div>
+
+          <div className="hidden lg:block">
+            <HeroSystemFooter />
+          </div>
         </div>
+      </section>
 
-        {/* Overlapping White Login Card */}
-        <div className="-mt-16 sm:mx-auto sm:w-full sm:max-w-md z-10 relative px-4 sm:px-0">
-          <Card className="p-6 sm:p-8 bg-surface border border-border shadow-lg rounded-xl">
-          {errorMsg && (
-            <div className="mb-5 animate-fadeIn">
-              <Alert type="danger" title={mode === 'login' ? 'Sign In Failed' : 'Action Failed'}>
-                {errorMsg}
-              </Alert>
-            </div>
-          )}
+      {/* ===================================================================== */}
+      {/* RIGHT REGION (42% Desktop): Light Lavender-Gray Authentication Surface */}
+      {/* ===================================================================== */}
+      <main
+        aria-label="Sign in workspace"
+        className="relative flex flex-1 flex-col items-center justify-center bg-[#F5F4F7] px-4 py-8 sm:px-8 sm:py-12 lg:min-h-screen lg:px-10"
+      >
+        {/* Subtle decorative light corner wash matching Aurora palette */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 right-0 h-72 w-72 rounded-full opacity-35 blur-3xl"
+          style={{
+            background: 'radial-gradient(circle, rgba(205, 181, 250, 0.45), transparent 72%)',
+          }}
+        />
 
-          {successMsg && (
-            <div className="mb-5 animate-fadeIn">
-              <Alert type="success" title="Success">
-                {successMsg}
-              </Alert>
-            </div>
-          )}
-
-          {/* ========================================================================= */}
-          {/* MODE 1: SIGN IN */}
-          {/* ========================================================================= */}
-          {mode === 'login' && (
-            <form className="space-y-5" onSubmit={handleLoginSubmit}>
-              <div>
-                <Input
-                  label="Register Number / Email / Username"
-                  placeholder="e.g. 310624205188 or email@domain.com"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  leftIcon={<User className="w-4 h-4 text-text-muted" />}
-                  autoComplete="username"
-                  required
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-xs font-medium text-text-secondary select-none">Password</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('forgot');
-                      setErrorMsg(null);
-                      setSuccessMsg(null);
-                      setResetIdentifier(username);
-                    }}
-                    className="text-xs font-medium text-primary hover:text-primary-hover hover:underline transition-colors focus:outline-none"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
-                <div className="relative">
-                  <Input
-                    type={showPassword ? 'text' : 'password'}
-                    placeholder="••••••••"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    leftIcon={<Lock className="w-4 h-4 text-text-muted" />}
-                    autoComplete="current-password"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary transition-colors"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                variant="primary"
-                fullWidth
-                isLoading={isLoading}
-                className="py-3 text-sm font-semibold rounded-pill shadow-sm"
-              >
-                <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
-                  <span>Sign In to Permitrack</span>
-                  <ArrowRight className="w-4 h-4 shrink-0" />
-                </span>
-              </Button>
-            </form>
-          )}
-
-          {/* ========================================================================= */}
-          {/* MODE 2: FORGOT PASSWORD (REQUEST OTP) */}
-          {/* ========================================================================= */}
-          {mode === 'forgot' && (
-            <form className="space-y-5" onSubmit={handleRequestOtp}>
-              <div className="space-y-1">
-                <h3 className="text-lg font-bold text-text-primary font-display">Reset Password</h3>
-                <p className="text-xs text-text-muted leading-relaxed">
-                  Enter your registered email address, username, or roll number to receive a 6-digit OTP code.
-                </p>
-              </div>
-
-              <Input
-                label="Email / Username / Roll Number"
-                placeholder="Enter email or username..."
-                value={resetIdentifier}
-                onChange={(e) => setResetIdentifier(e.target.value)}
-                leftIcon={<Mail className="w-4 h-4 text-text-muted" />}
-                required
-              />
-
-              <Button
-                type="submit"
-                variant="primary"
-                fullWidth
-                isLoading={isLoading}
-                className="py-3 text-sm font-semibold rounded-pill"
-              >
-                <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
-                  <span>Send Verification OTP</span>
-                  <ArrowRight className="w-4 h-4 shrink-0" />
-                </span>
-              </Button>
-
-              <div className="pt-2 text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setErrorMsg(null);
-                    setSuccessMsg(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs text-text-muted hover:text-text-primary transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to Sign In</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* ========================================================================= */}
-          {/* MODE 3: VERIFY OTP & RESET PASSWORD */}
-          {/* ========================================================================= */}
-          {mode === 'verify' && (
-            <form className="space-y-5" onSubmit={handleVerifyOtp}>
-              <div className="space-y-1">
-                <h3 className="text-lg font-bold text-text-primary font-display">Enter OTP & New Password</h3>
-                <p className="text-xs text-text-muted leading-relaxed">
-                  Check your inbox ({maskedEmail}) for the 6-digit OTP verification code.
-                </p>
-              </div>
-
-              <Input
-                label="6-Digit OTP Code"
-                placeholder="123456"
-                value={otp}
-                onChange={(e) => setOtp(e.target.value)}
-                leftIcon={<KeyRound className="w-4 h-4 text-text-muted" />}
-                maxLength={6}
-                className="font-mono text-center tracking-widest font-bold"
-                required
-              />
-
-              <div className="space-y-4">
-                <div className="relative">
-                  <Input
-                    label="New Password"
-                    type={showNewPassword ? 'text' : 'password'}
-                    placeholder="Minimum 6 characters"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    leftIcon={<Lock className="w-4 h-4 text-text-muted" />}
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewPassword(!showNewPassword)}
-                    className="absolute right-3 top-[34px] text-text-muted hover:text-text-primary transition-colors"
-                  >
-                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-
-                <Input
-                  label="Confirm New Password"
-                  type="password"
-                  placeholder="Re-enter new password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  leftIcon={<Lock className="w-4 h-4 text-text-muted" />}
-                  required
-                />
-              </div>
-
-              <Button
-                type="submit"
-                variant="primary"
-                fullWidth
-                isLoading={isLoading}
-                className="py-3 text-sm font-semibold rounded-pill"
-              >
-                <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
-                  <span>Reset Password</span>
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                </span>
-              </Button>
-
-              <div className="flex items-center justify-between pt-2 text-xs text-text-muted">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setErrorMsg(null);
-                    setSuccessMsg(null);
-                  }}
-                  className="inline-flex items-center gap-1 hover:text-text-primary transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to Sign In</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleRequestOtp}
-                  className="inline-flex items-center gap-1 text-primary hover:underline transition-colors"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>Resend OTP</span>
-                </button>
-              </div>
-            </form>
-          )}
-        </Card>
-        </div>
-      </div>
-
-      {/* Footer info */}
-      <p className="py-6 text-center text-[11px] text-text-muted">
-        Permitrack Security System • Encrypted End-to-End • RBAC Protected
-      </p>
+        <AuthenticationCard
+          mode={mode}
+          username={username}
+          password={password}
+          resetIdentifier={resetIdentifier}
+          maskedEmail={maskedEmail}
+          otp={otp}
+          newPassword={newPassword}
+          confirmPassword={confirmPassword}
+          isLoading={isLoading}
+          errorMsg={errorMsg}
+          successMsg={successMsg}
+          errorShakeKey={errorShakeKey}
+          onUsernameChange={setUsername}
+          onPasswordChange={setPassword}
+          onResetIdentifierChange={setResetIdentifier}
+          onOtpChange={setOtp}
+          onNewPasswordChange={setNewPassword}
+          onConfirmPasswordChange={setConfirmPassword}
+          onModeChange={handleModeChange}
+          onLoginSubmit={handleLoginSubmit}
+          onRequestOtp={handleRequestOtp}
+          onVerifyOtp={handleVerifyOtp}
+        />
+      </main>
     </div>
   );
 }

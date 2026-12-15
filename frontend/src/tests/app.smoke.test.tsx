@@ -144,6 +144,62 @@ describe('PermiTrack frontend hardening smoke suite', () => {
     expect(loginSpy).toHaveBeenCalledWith('student1', 'wrongpass');
   });
 
+  it('validates empty login submission, toggles password visibility, and supports forgot-password OTP navigation', async () => {
+    const onLoginSuccess = vi.fn();
+    const loginSpy = vi.spyOn(authApi, 'login').mockResolvedValue({
+      message: 'Login successful',
+      token: 'tok-123',
+      user: { id: 10, username: '310624205188', full_name: 'Pinky M', role: 'student' },
+    });
+    const forgotSpy = vi.spyOn(authApi, 'forgotPassword').mockResolvedValue({
+      message: 'OTP sent',
+      masked_email: 'pi***@gmail.com',
+    });
+
+    render(<LoginPage onLoginSuccess={onLoginSuccess} />);
+
+    // 1. Empty-field validation
+    fireEvent.click(screen.getByRole('button', { name: /Sign In to Permitrack/i }));
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.getByText(/Please enter both username and password/i)).toBeTruthy();
+    expect(loginSpy).not.toHaveBeenCalled();
+
+    // 2. Password visibility toggle
+    const pwdInput = screen.getByPlaceholderText('••••••••') as HTMLInputElement;
+    expect(pwdInput.type).toBe('password');
+    const toggleBtn = screen.getByRole('button', { name: /Show password/i });
+    fireEvent.click(toggleBtn);
+    expect(pwdInput.type).toBe('text');
+    expect(screen.getByRole('button', { name: /Hide password/i })).toBeTruthy();
+
+    // 3. Forgot-password flow & back to Sign In
+    fireEvent.change(screen.getByPlaceholderText(/310624205188/i), { target: { value: '310624205188' } });
+    fireEvent.click(screen.getByRole('button', { name: /Forgot Password\?/i }));
+    expect(screen.getByRole('heading', { name: /Reset Password/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Send Verification OTP/i }));
+    await waitFor(() => {
+      expect(forgotSpy).toHaveBeenCalledWith('310624205188');
+      expect(screen.getByRole('heading', { name: /Verify & Reset/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Back to Sign In/i }));
+    expect(screen.getByRole('heading', { name: /Welcome Back/i })).toBeTruthy();
+
+    // 4. Valid login triggers onLoginSuccess
+    fireEvent.change(screen.getByPlaceholderText(/310624205188/i), { target: { value: '310624205188' } });
+    fireEvent.change(screen.getByPlaceholderText('••••••••'), { target: { value: 'secret123' } });
+    fireEvent.click(screen.getByRole('button', { name: /Sign In to Permitrack/i }));
+    await waitFor(() => {
+      expect(onLoginSuccess).toHaveBeenCalledWith({
+        id: 10,
+        username: '310624205188',
+        full_name: 'Pinky M',
+        role: 'student',
+      });
+    });
+  });
+
   it('routes authenticated event_coordinator on / to PendingApprovalsPage instead of StudentDashboard', async () => {
     localStorage.setItem('permitrack_api_token', 'ec-smoke-token');
     window.history.pushState({}, '', '/');
