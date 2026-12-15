@@ -7,7 +7,11 @@ from sqlalchemy.orm.exc import StaleDataError
 from ..extensions import db
 from ..models import ClassGroup, Leave, OD, RequestStatus, Role, User
 from .emailing import send_email
-from .email_templates import build_application_decision_email
+from .email_templates import (
+    _format_date_range,
+    _format_ist_timestamp,
+    build_application_decision_email,
+)
 from .audit import log_audit_event
 from .authz import (
     can_view_leave_proof,
@@ -370,6 +374,20 @@ def apply_leave_review(leave_id, reviewer_id, action, comment):
             db.session.rollback()
             return False, ("This leave request is no longer available for your review.", "warning")
 
+        decision_dt = utcnow()
+        reviewer_dept = (
+            (reviewer.department.name if getattr(reviewer, "department", None) else None)
+            or (applicant.department.name if getattr(applicant, "department", None) else None)
+        )
+        reviewer_role_label = (reviewer.role or "reviewer").upper().replace("_", " ")
+        reviewer_sub = (
+            f"{reviewer_role_label} - {reviewer_dept}"
+            if reviewer_dept
+            else reviewer_role_label
+        )
+        leave_type_label = "Emergency Leave" if leave.is_emergency else "Academic Leave"
+        leave_year = (leave.applied_on.year if getattr(leave, "applied_on", None) else decision_dt.year)
+
         email_subject = None
         email_recipients = []
         email_body = None
@@ -395,8 +413,15 @@ def apply_leave_review(leave_id, reviewer_id, action, comment):
                         kind="leave",
                         app_id=leave.id,
                         student_name=applicant.full_name or applicant.username,
-                        duration_text=f"{leave.start_date} to {leave.end_date}",
+                        duration_text=_format_date_range(leave.start_date, leave.end_date),
                         approved=True,
+                        roll_number=getattr(applicant, "register_number", None) or applicant.username,
+                        request_type=leave_type_label,
+                        reason=leave.reason,
+                        reviewer_name=reviewer.full_name or reviewer.username,
+                        reviewer_subtitle=reviewer_sub,
+                        decision_timestamp=_format_ist_timestamp(decision_dt),
+                        year=leave_year,
                         comment=comment,
                     )
                 flash_message = "Leave fully approved and leave balance updated."
@@ -413,15 +438,22 @@ def apply_leave_review(leave_id, reviewer_id, action, comment):
                     kind="leave",
                     app_id=leave.id,
                     student_name=applicant.full_name or applicant.username,
-                    duration_text=f"{leave.start_date} to {leave.end_date}",
+                    duration_text=_format_date_range(leave.start_date, leave.end_date),
                     approved=False,
+                    roll_number=getattr(applicant, "register_number", None) or applicant.username,
+                    request_type=leave_type_label,
+                    reason=leave.reason,
+                    reviewer_name=reviewer.full_name or reviewer.username,
+                    reviewer_subtitle=reviewer_sub,
+                    decision_timestamp=_format_ist_timestamp(decision_dt),
+                    year=leave_year,
                     comment=comment,
                 )
             flash_message = "Leave request rejected."
             flash_category = "warning"
 
         leave.review_comment = comment
-        leave.reviewed_on = utcnow()
+        leave.reviewed_on = decision_dt
         db.session.commit()
         log_audit_event(
             f"LEAVE_REVIEW_{action}",
@@ -438,7 +470,7 @@ def apply_leave_review(leave_id, reviewer_id, action, comment):
 
         if email_subject and email_recipients and email_body is not None:
             try:
-                send_email(email_subject, email_recipients, email_body, html_body=email_html)
+                send_email(email_subject, email_recipients, email_body, html_body=email_html, immediate=True)
             except Exception as exc:
                 current_app.logger.exception(
                     "Failed to send leave review email for leave %s: %s", leave_id, exc
@@ -473,6 +505,19 @@ def apply_od_review(od_id, reviewer_id, action, comment):
             db.session.rollback()
             return False, ("This OD request is no longer available for your review.", "warning")
 
+        decision_dt = utcnow()
+        reviewer_dept = (
+            (reviewer.department.name if getattr(reviewer, "department", None) else None)
+            or (applicant.department.name if getattr(applicant, "department", None) else None)
+        )
+        reviewer_role_label = (reviewer.role or "reviewer").upper().replace("_", " ")
+        reviewer_sub = (
+            f"{reviewer_role_label} - {reviewer_dept}"
+            if reviewer_dept
+            else reviewer_role_label
+        )
+        od_year = (od.applied_on.year if getattr(od, "applied_on", None) else decision_dt.year)
+
         email_subject = None
         email_recipients = []
         email_body = None
@@ -503,8 +548,15 @@ def apply_od_review(od_id, reviewer_id, action, comment):
                         kind="od",
                         app_id=od.id,
                         student_name=applicant.full_name or applicant.username,
-                        duration_text=str(od.event_date),
+                        duration_text=_format_date_range(od.event_date),
                         approved=True,
+                        roll_number=getattr(applicant, "register_number", None) or applicant.username,
+                        request_type="On Duty (OD)",
+                        reason=od.reason,
+                        reviewer_name=reviewer.full_name or reviewer.username,
+                        reviewer_subtitle=reviewer_sub,
+                        decision_timestamp=_format_ist_timestamp(decision_dt),
+                        year=od_year,
                         comment=comment,
                     )
                 flash_message = "OD fully approved."
@@ -521,15 +573,22 @@ def apply_od_review(od_id, reviewer_id, action, comment):
                     kind="od",
                     app_id=od.id,
                     student_name=applicant.full_name or applicant.username,
-                    duration_text=str(od.event_date),
+                    duration_text=_format_date_range(od.event_date),
                     approved=False,
+                    roll_number=getattr(applicant, "register_number", None) or applicant.username,
+                    request_type="On Duty (OD)",
+                    reason=od.reason,
+                    reviewer_name=reviewer.full_name or reviewer.username,
+                    reviewer_subtitle=reviewer_sub,
+                    decision_timestamp=_format_ist_timestamp(decision_dt),
+                    year=od_year,
                     comment=comment,
                 )
             flash_message = "OD request rejected."
             flash_category = "warning"
 
         od.review_comment = comment
-        od.reviewed_on = utcnow()
+        od.reviewed_on = decision_dt
         db.session.commit()
         log_audit_event(
             f"OD_REVIEW_{action}",
@@ -546,7 +605,7 @@ def apply_od_review(od_id, reviewer_id, action, comment):
 
         if email_subject and email_recipients and email_body is not None:
             try:
-                send_email(email_subject, email_recipients, email_body, html_body=email_html)
+                send_email(email_subject, email_recipients, email_body, html_body=email_html, immediate=True)
             except Exception as exc:
                 current_app.logger.exception(
                     "Failed to send OD review email for OD %s: %s", od_id, exc

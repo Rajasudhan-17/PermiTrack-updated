@@ -1,5 +1,6 @@
 import html
 import os
+from datetime import timedelta
 
 from flask import current_app
 
@@ -12,6 +13,23 @@ def _frontend_base_url():
         if cleaned and cleaned != "*" and cleaned.startswith("http"):
             return cleaned
     return "https://permitackfrontend.vercel.app"
+
+
+def _format_date_range(start_date, end_date=None):
+    """Format single date or date range like '16 - 17 Dec 2026' or '14 Dec 2026'."""
+    if end_date is None or end_date == start_date:
+        return start_date.strftime("%d %b %Y")
+    if start_date.year == end_date.year and start_date.month == end_date.month:
+        return f"{start_date.strftime('%d')} - {end_date.strftime('%d %b %Y')}"
+    if start_date.year == end_date.year:
+        return f"{start_date.strftime('%d %b')} - {end_date.strftime('%d %b %Y')}"
+    return f"{start_date.strftime('%d %b %Y')} - {end_date.strftime('%d %b %Y')}"
+
+
+def _format_ist_timestamp(utc_dt):
+    """Format naive UTC datetime into crisp IST timestamp like '15 Dec 2026, 04:32 PM IST'."""
+    ist_dt = utc_dt + timedelta(hours=5, minutes=30)
+    return f"{ist_dt.strftime('%d %b %Y, %I:%M %p')} IST"
 
 
 def render_permitrack_email(
@@ -27,38 +45,20 @@ def render_permitrack_email(
     footer_note="Official automated notification from PermiTrack",
 ):
     """
-    Build a styled dark-charcoal & lavender HTML email matching PermiTrack's UI
+    Build a styled dark-charcoal & lavender HTML email (used for security OTP emails)
     alongside a clean plain-text fallback.
     """
     tone_styles = {
-        "approved": {
-            "bg": "#173626",
-            "border": "#266943",
-            "text": "#34D399",
-        },
-        "rejected": {
-            "bg": "#3B1A1E",
-            "border": "#7F2C33",
-            "text": "#F87171",
-        },
-        "lavender": {
-            "bg": "#2E2546",
-            "border": "#6E4EC8",
-            "text": "#CDB5FA",
-        },
+        "approved": {"bg": "#173626", "border": "#266943", "text": "#34D399"},
+        "rejected": {"bg": "#3B1A1E", "border": "#7F2C33", "text": "#F87171"},
+        "lavender": {"bg": "#2E2546", "border": "#6E4EC8", "text": "#CDB5FA"},
     }
     badge = tone_styles.get(badge_tone, tone_styles["lavender"])
     base_url = _frontend_base_url()
     cta_url = f"{base_url}{cta_path}" if cta_path.startswith("/") else cta_path
 
-    # Build key-value rows
     row_html_parts = []
-    text_lines = [
-        f"PERMITRACK | {badge_text}",
-        heading,
-        subtitle,
-        "",
-    ]
+    text_lines = [f"PERMITRACK | {badge_text}", heading, subtitle, ""]
 
     for idx, row in enumerate(rows):
         label = str(row.get("label", ""))
@@ -166,19 +166,15 @@ def render_permitrack_email(
               </table>
             </td>
           </tr>
-
           <tr>
             <td style="padding:24px 26px 26px;">
               <h1 style="margin:0 0 6px;font-size:22px;font-weight:800;color:#FFFFFF;letter-spacing:-0.02em;">{escaped_heading}</h1>
               <p style="margin:0 0 20px;font-size:13.5px;line-height:1.55;color:#A6A3B0;">{escaped_subtitle}</p>
-
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#2A2831;border:1px solid #383542;border-radius:12px;padding:14px 18px;">
                 {rows_html}
               </table>
-
               {highlight_html}
               {cta_html}
-
               <p style="margin:18px 0 0;text-align:center;font-size:11.5px;color:#8B8798;">{escaped_footer}</p>
             </td>
           </tr>
@@ -192,47 +188,228 @@ def render_permitrack_email(
     return text_body, html_body
 
 
-def build_application_decision_email(*, kind, app_id, student_name, duration_text, approved, comment=None):
-    """Build final approval or rejection email content for Leave or OD applications."""
+def build_application_decision_email(
+    *,
+    kind,
+    app_id,
+    student_name,
+    duration_text,
+    approved,
+    roll_number=None,
+    request_type=None,
+    reason=None,
+    reviewer_name=None,
+    reviewer_subtitle=None,
+    decision_timestamp=None,
+    year=None,
+    comment=None,
+):
+    """
+    Build white + soft-lavender Application Approved / Rejected email matching
+    the institutional Application Details card layout.
+    """
     prefix = "LV" if kind == "leave" else "OD"
-    code = f"{prefix}-{app_id:04d}"
-    kind_label = "Leave" if kind == "leave" else "On Duty (OD)"
+    app_year = year or 2026
+    code = f"{prefix}-{app_year}-{app_id:03d}"
+    kind_label = "leave" if kind == "leave" else "On Duty (OD)"
     cta_path = "/my-leaves" if kind == "leave" else "/my-ods"
+    base_url = _frontend_base_url()
+    cta_url = f"{base_url}{cta_path}"
 
     if approved:
         badge_text = "APPROVED"
-        badge_tone = "approved"
-        heading = "Application Approved!"
-        subtitle = f"Your {kind_label} request has completed all required approval stages."
-        decision_label = "Approved"
-        decision_tone = "approved"
+        intro_verb = "pleased"
+        decision_word = "approved"
+        decision_color = "#4C2A85"
+        orb_bg = "#DED2FC"
+        orb_fg = "#4C2A85"
+        orb_symbol = "&#10003;"
+        pill_bg = "#CCF5DA"
+        pill_border = "#82D99E"
+        pill_fg = "#166534"
+        note_line_1 = f"Your {kind_label} request has been successfully reviewed and approved."
+        note_line_2 = "Kindly ensure you complete any pending academic responsibilities."
     else:
         badge_text = "REJECTED"
-        badge_tone = "rejected"
-        heading = "Application Rejected"
-        subtitle = f"Your {kind_label} request was not approved during review."
-        decision_label = "Rejected"
-        decision_tone = "rejected"
+        intro_verb = "regret"
+        decision_word = "rejected"
+        decision_color = "#C42E2A"
+        orb_bg = "#FCE1DF"
+        orb_fg = "#C42E2A"
+        orb_symbol = "&#10005;"
+        pill_bg = "#FEE2E2"
+        pill_border = "#F5A3A3"
+        pill_fg = "#991B1B"
+        note_line_1 = f"Your {kind_label} request was reviewed and could not be approved."
+        note_line_2 = "Please review the remark below or contact your mentor if clarification is needed."
+
+    type_value = request_type or ("Academic Leave" if kind == "leave" else "On Duty (OD)")
+    date_label = "Leave Dates" if kind == "leave" else "Event Date"
+    actor_label = "Approved By" if approved else "Rejected By"
+    ts_label = "Approval Timestamp" if approved else "Decision Timestamp"
 
     rows = [
-        {"label": "Application ID", "value": code},
-        {"label": "Student", "value": student_name},
-        {"label": "Duration" if kind == "leave" else "Event Date", "value": duration_text},
-        {"label": "Decision", "value": decision_label, "pill_tone": decision_tone},
+        ("&#128100;", "Application ID", code, None),
+        ("&#128188;", "Student Name", student_name, None),
+        ("&#127891;", "Roll Number", roll_number or "N/A", None),
+        ("&#128197;", "Leave Type" if kind == "leave" else "Request Type", type_value, None),
+        ("&#128198;", date_label, duration_text, None),
+        ("&#128221;", "Reason", reason or "—", None),
+        ("&#128100;", actor_label, reviewer_name or "Department Authority", reviewer_subtitle),
+        ("&#128339;", ts_label, decision_timestamp or "Processed", None),
     ]
-    if comment:
-        rows.append({"label": "Reviewer Note", "value": comment})
+    if comment and str(comment).strip():
+        rows.append(("&#128172;", "Reviewer Note", str(comment).strip(), None))
 
-    text_body, html_body = render_permitrack_email(
-        badge_text=badge_text,
-        badge_tone=badge_tone,
-        heading=heading,
-        subtitle=subtitle,
-        rows=rows,
-        cta_label="View Application Details",
-        cta_path=cta_path,
+    # Build HTML rows
+    detail_rows_html = []
+    text_lines = [
+        f"Dear {student_name},",
+        "",
+        f"We are {intro_verb} to inform you that your {kind_label} application has been {decision_word} by the concerned authority."
+        if approved
+        else f"We regret to inform you that your {kind_label} application has been {decision_word} by the concerned authority.",
+        "",
+        f"STATUS: {badge_text}",
+        "Application Details:",
+    ]
+
+    for icon_entity, label, value, sub_val in rows:
+        esc_label = html.escape(str(label))
+        esc_value = html.escape(str(value))
+        sub_html = ""
+        sub_text = ""
+        if sub_val:
+            esc_sub = html.escape(str(sub_val))
+            sub_html = f'<div style="font-size:12px;font-weight:500;color:#625D75;margin-top:2px;">({esc_sub})</div>'
+            sub_text = f" ({sub_val})"
+
+        text_lines.append(f"- {label}: {value}{sub_text}")
+
+        detail_rows_html.append(
+            f'<tr>'
+            f'<td style="padding:7px 8px 7px 0;width:26px;vertical-align:top;font-size:13px;color:#52359E;">{icon_entity}</td>'
+            f'<td style="padding:7px 10px 7px 0;width:165px;vertical-align:top;font-size:13px;font-weight:600;color:#2E2942;white-space:nowrap;">{esc_label}</td>'
+            f'<td style="padding:7px 10px 7px 0;width:12px;vertical-align:top;font-size:13px;font-weight:600;color:#777386;">:</td>'
+            f'<td style="padding:7px 0;vertical-align:top;font-size:13.5px;font-weight:700;color:#17151D;line-height:1.35;">{esc_value}{sub_html}</td>'
+            f"</tr>"
+        )
+
+    text_lines.extend(
+        [
+            "",
+            note_line_1,
+            note_line_2,
+            "",
+            f"View Application Details: {cta_url}",
+            "",
+            "Official automated notification from PermiTrack",
+        ]
     )
-    subject = f"{kind_label} Application {'Approved' if approved else 'Rejected'} ({code})"
+    text_body = "\n".join(text_lines)
+
+    esc_student = html.escape(student_name)
+    esc_intro = (
+        f'We are pleased to inform you that your {html.escape(kind_label)} application has been '
+        f'<strong style="color:{decision_color};">approved</strong> by the concerned authority.'
+        if approved
+        else f'We regret to inform you that your {html.escape(kind_label)} application has been '
+        f'<strong style="color:{decision_color};">rejected</strong> by the concerned authority.'
+    )
+    rows_joined = "".join(detail_rows_html)
+    esc_cta_url = html.escape(cta_url)
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PermiTrack Application {badge_text.title()}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F3F1F8;font-family:'Plus Jakarta Sans','Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#17151D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F3F1F8;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid #E3DCF5;border-radius:18px;box-shadow:0 10px 30px rgba(76,42,133,0.08);overflow:hidden;">
+          <tr>
+            <td style="padding:26px 26px 24px;">
+              <!-- Top Greeting + Status Orb Row -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:18px;">
+                <tr>
+                  <td align="left" valign="middle" style="padding-right:16px;">
+                    <h1 style="margin:0 0 8px;font-size:21px;font-weight:800;color:#17151D;letter-spacing:-0.02em;">
+                      Dear {esc_student},
+                    </h1>
+                    <p style="margin:0;font-size:14px;line-height:1.55;color:#2E2942;">
+                      {esc_intro}
+                    </p>
+                  </td>
+                  <td align="center" valign="top" style="width:110px;">
+                    <div style="width:54px;height:54px;border-radius:9999px;background-color:{orb_bg};border:2px solid #FFFFFF;box-shadow:0 6px 16px rgba(76,42,133,0.16);line-height:54px;text-align:center;font-size:26px;font-weight:800;color:{orb_fg};margin:0 auto;">
+                      {orb_symbol}
+                    </div>
+                    <div style="margin-top:-8px;">
+                      <span style="display:inline-block;padding:4px 13px;border-radius:9999px;background-color:{pill_bg};border:1.5px solid {pill_border};color:{pill_fg};font-size:11.5px;font-weight:800;letter-spacing:0.06em;">
+                        {badge_text}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Application Details Box with Purple Pill Header -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:18px;">
+                <tr>
+                  <td style="padding-left:14px;">
+                    <span style="display:inline-block;background-color:#4C2A85;color:#FFFFFF;font-size:13px;font-weight:700;padding:7px 18px;border-radius:9999px;letter-spacing:0.01em;">
+                      &#128197;&nbsp; Application Details
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-top:6px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#FDFCFF;border:1.5px solid #D9CEF4;border-radius:14px;padding:14px 18px;">
+                      {rows_joined}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Soft Lavender Notice Callout -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#EDE6FC;border-radius:12px;margin-bottom:20px;">
+                <tr>
+                  <td align="center" valign="middle" style="width:54px;padding:14px 10px 14px 14px;font-size:22px;color:#4C2A85;">
+                    &#128161;
+                  </td>
+                  <td valign="middle" style="padding:12px 16px 12px 14px;border-left:1.5px solid #D1C3F2;font-size:12.5px;line-height:1.55;color:#2E2942;font-weight:500;">
+                    {html.escape(note_line_1)}<br />
+                    {html.escape(note_line_2)}
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Centered Deep Purple Pill CTA -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td align="center">
+                    <a href="{esc_cta_url}" target="_blank" rel="noopener noreferrer"
+                       style="display:inline-block;background-color:#4C2A85;color:#FFFFFF;font-size:13.5px;font-weight:700;padding:12px 28px;border-radius:9999px;text-decoration:none;box-shadow:0 6px 16px rgba(76,42,133,0.25);">
+                      &#8599;&nbsp; View Application Details &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+    subject_kind = "Leave" if kind == "leave" else "On Duty (OD)"
+    subject = f"{subject_kind} Application {'Approved' if approved else 'Rejected'} ({code})"
     return subject, text_body, html_body
 
 

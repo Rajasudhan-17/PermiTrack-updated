@@ -155,11 +155,19 @@ def test_od_rejection_workflow(app, seed_data):
 
 def test_single_final_email_policy_and_html_template(app, seed_data, monkeypatch):
     from leave_app.models import EmailQueue, OD
+    from leave_app.services import emailing
     from leave_app.services.workflows import apply_od_review
 
     app.config["MAIL_DELIVERY_MODE"] = "queue"
     EmailQueue.query.delete()
     db.session.commit()
+
+    sent_messages = []
+
+    def fake_send_now(subject, recipients, body, html_body=None):
+        sent_messages.append({"subject": subject, "recipients": recipients, "body": body, "html": html_body})
+
+    monkeypatch.setattr(emailing, "send_email_now", fake_send_now)
 
     student = seed_data["student"]
     mentor = seed_data["mentor"]
@@ -171,26 +179,30 @@ def test_single_final_email_policy_and_html_template(app, seed_data, monkeypatch
     end_date = start_date + timedelta(days=1)
     ok, leave, _ = submit_leave_request(student, start_date, end_date, "Conference", False)
     assert ok is True
-    assert EmailQueue.query.count() == 0
+    assert len(sent_messages) == 0 and EmailQueue.query.count() == 0
 
     assert apply_leave_review(leave.id, mentor.id, "APPROVE", "OK")[0] is True
-    assert EmailQueue.query.count() == 0
+    assert len(sent_messages) == 0 and EmailQueue.query.count() == 0
 
     assert apply_leave_review(leave.id, faculty.id, "APPROVE", "OK")[0] is True
-    assert EmailQueue.query.count() == 0
+    assert len(sent_messages) == 0 and EmailQueue.query.count() == 0
 
-    # Final HOD approval queues exactly 1 styled HTML email to the student
+    # Final HOD approval sends exactly 1 styled white-lavender HTML email immediately
     assert apply_leave_review(leave.id, hod.id, "APPROVE", "Granted")[0] is True
-    assert EmailQueue.query.count() == 1
-    queued = EmailQueue.query.first()
-    assert "Approved" in queued.subject
-    assert student.email in queued.recipients
-    assert "#211F26" in queued.body
-    assert "Application Approved!" in queued.body
+    assert len(sent_messages) == 1
+    approved_mail = sent_messages[0]
+    assert "Approved" in approved_mail["subject"]
+    assert approved_mail["recipients"] == [student.email]
+    assert approved_mail["html"] is not None
+    assert "Application Details" in approved_mail["html"]
+    assert "#4C2A85" in approved_mail["html"]
+    assert "APPROVED" in approved_mail["html"]
+    assert "Academic Leave" in approved_mail["html"]
+    assert "Conference" in approved_mail["html"]
+    assert "View Application Details" in approved_mail["html"]
 
-    # OD intermediate stages produce zero additional emails; rejection produces 1 email
-    EmailQueue.query.delete()
-    db.session.commit()
+    # OD intermediate stages produce zero additional emails; rejection sends 1 email
+    sent_messages.clear()
 
     od = OD(
         requested_by=student.id,
@@ -203,13 +215,14 @@ def test_single_final_email_policy_and_html_template(app, seed_data, monkeypatch
     db.session.commit()
 
     assert apply_od_review(od.id, mentor.id, "APPROVE", "OK")[0] is True
-    assert EmailQueue.query.count() == 0
+    assert len(sent_messages) == 0 and EmailQueue.query.count() == 0
 
     assert apply_od_review(od.id, faculty.id, "REJECT", "Missing invite")[0] is True
-    assert EmailQueue.query.count() == 1
-    rej_mail = EmailQueue.query.first()
-    assert "Rejected" in rej_mail.subject
-    assert "Application Rejected" in rej_mail.body
+    assert len(sent_messages) == 1
+    rej_mail = sent_messages[0]
+    assert "Rejected" in rej_mail["subject"]
+    assert "REJECTED" in rej_mail["html"]
+    assert "Robotics Expo" in rej_mail["html"]
 
 
 def test_forgot_password_otp_sends_immediately_and_resets_password(app, client, seed_data, monkeypatch):
