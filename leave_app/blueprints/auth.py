@@ -18,6 +18,7 @@ from ..services.auth_security import (
 )
 from ..models import APIToken, User, OTPToken, utcnow, Role
 from ..services.emailing import send_email
+from ..services.email_templates import build_otp_reset_email
 from ..extensions import db
 from ..services.audit import log_audit_event
 
@@ -126,16 +127,14 @@ def forgot_password():
         db.session.add(otp_token)
         db.session.commit()
 
-        # Send the email with the OTP
-        subject = "Permitrack Password Reset OTP"
-        body = (
-            f"Hello {user.full_name or user.username},\n\n"
-            f"You requested to reset your password. Use the OTP below to complete the reset process:\n\n"
-            f"OTP: {otp_code}\n\n"
-            f"This OTP is valid for 10 minutes. If you did not request this, you can safely ignore this email."
+        # Send OTP email immediately (falls back to queue only if direct delivery fails)
+        subject, body, html_body = build_otp_reset_email(
+            recipient_name=user.full_name or user.username,
+            otp_code=otp_code,
+            expires_minutes=10,
         )
         try:
-            send_email(subject, [user.email], body)
+            send_email(subject, [user.email.strip()], body, html_body=html_body, immediate=True)
             log_audit_event("PASSWORD_RESET_REQUESTED", user)
             flash(generic_msg, "success")
             return redirect(url_for("auth.verify_otp"))

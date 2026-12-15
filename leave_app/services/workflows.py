@@ -7,6 +7,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from ..extensions import db
 from ..models import ClassGroup, Leave, OD, RequestStatus, Role, User
 from .emailing import send_email
+from .email_templates import build_application_decision_email
 from .audit import log_audit_event
 from .authz import (
     can_view_leave_proof,
@@ -340,7 +341,6 @@ def submit_leave_request(user, start_date, end_date, reason, is_emergency):
         db.session.add(leave)
         db.session.commit()
         log_audit_event("LEAVE_REQUESTED", leave)
-        notify_leave_submission(leave, locked_user)
         return True, leave, None
     except StaleDataError:
         db.session.rollback()
@@ -373,44 +373,32 @@ def apply_leave_review(leave_id, reviewer_id, action, comment):
         email_subject = None
         email_recipients = []
         email_body = None
+        email_html = None
 
         if action == "APPROVE":
             if reviewer.role == Role.MENTOR.value:
                 leave.status = RequestStatus.MENTOR_APPROVED.value
                 leave.approved_by = reviewer.id
-                email_subject = "Leave Forwarded to Faculty"
-                email_recipients = [applicant.email]
-                email_body = (
-                    f"Dear {applicant.full_name or applicant.username},\n\n"
-                    f"Your leave request from {leave.start_date} to {leave.end_date} was approved by mentor "
-                    f"{reviewer.full_name or reviewer.username} and forwarded to the Faculty advisor.\n\n"
-                    f"Comment: {comment or 'No comment'}\n"
-                )
                 flash_message = "Leave approved by mentor and forwarded to the Faculty."
                 flash_category = "success"
             elif reviewer.role == Role.FACULTY.value:
                 leave.status = RequestStatus.FACULTY_APPROVED.value
                 leave.approved_by = reviewer.id
-                email_subject = "Leave Forwarded to HOD"
-                email_recipients = [applicant.email]
-                email_body = (
-                    f"Dear {applicant.full_name or applicant.username},\n\n"
-                    f"Your leave request from {leave.start_date} to {leave.end_date} was approved by faculty "
-                    f"{reviewer.full_name or reviewer.username} and forwarded to the HOD.\n\n"
-                    f"Comment: {comment or 'No comment'}\n"
-                )
                 flash_message = "Leave approved by faculty and forwarded to the HOD."
                 flash_category = "success"
             elif reviewer.role == Role.HOD.value:
                 leave.status = RequestStatus.APPROVED.value
                 leave.approved_by = reviewer.id
-                email_subject = "Leave Approved"
-                email_recipients = [applicant.email]
-                email_body = (
-                    f"Dear {applicant.full_name or applicant.username},\n\n"
-                    f"Your leave request from {leave.start_date} to {leave.end_date} has been approved by the HOD.\n\n"
-                    f"Comment: {comment or 'No comment'}\n"
-                )
+                if applicant.email:
+                    email_recipients = [applicant.email.strip()]
+                    email_subject, email_body, email_html = build_application_decision_email(
+                        kind="leave",
+                        app_id=leave.id,
+                        student_name=applicant.full_name or applicant.username,
+                        duration_text=f"{leave.start_date} to {leave.end_date}",
+                        approved=True,
+                        comment=comment,
+                    )
                 flash_message = "Leave fully approved and leave balance updated."
                 flash_category = "success"
             else:
@@ -419,13 +407,16 @@ def apply_leave_review(leave_id, reviewer_id, action, comment):
         else:
             leave.status = RequestStatus.REJECTED.value
             leave.approved_by = reviewer.id
-            email_subject = "Leave Rejected"
-            email_recipients = [applicant.email]
-            email_body = (
-                f"Dear {applicant.full_name or applicant.username},\n\n"
-                f"Your leave request from {leave.start_date} to {leave.end_date} has been rejected.\n\n"
-                f"Comment: {comment or 'No comment'}\n"
-            )
+            if applicant.email:
+                email_recipients = [applicant.email.strip()]
+                email_subject, email_body, email_html = build_application_decision_email(
+                    kind="leave",
+                    app_id=leave.id,
+                    student_name=applicant.full_name or applicant.username,
+                    duration_text=f"{leave.start_date} to {leave.end_date}",
+                    approved=False,
+                    comment=comment,
+                )
             flash_message = "Leave request rejected."
             flash_category = "warning"
 
@@ -447,7 +438,7 @@ def apply_leave_review(leave_id, reviewer_id, action, comment):
 
         if email_subject and email_recipients and email_body is not None:
             try:
-                send_email(email_subject, email_recipients, email_body)
+                send_email(email_subject, email_recipients, email_body, html_body=email_html)
             except Exception as exc:
                 current_app.logger.exception(
                     "Failed to send leave review email for leave %s: %s", leave_id, exc
@@ -485,57 +476,37 @@ def apply_od_review(od_id, reviewer_id, action, comment):
         email_subject = None
         email_recipients = []
         email_body = None
+        email_html = None
 
         if action == "APPROVE":
             if reviewer.role == Role.EVENT_COORDINATOR.value:
                 od.status = RequestStatus.EVENT_COORDINATOR_APPROVED.value
                 od.approved_by = reviewer.id
-                email_subject = "OD Forwarded to Mentor"
-                email_recipients = [applicant.email]
-                email_body = (
-                    f"Dear {applicant.full_name or applicant.username},\n\n"
-                    f"Your OD request for {od.event_date} was approved by event coordinator "
-                    f"{reviewer.full_name or reviewer.username} and forwarded to your Mentor.\n\n"
-                    f"Comment: {comment or 'No comment'}\n"
-                )
                 flash_message = "OD approved by event coordinator and forwarded to the Mentor."
                 flash_category = "success"
             elif reviewer.role == Role.MENTOR.value:
                 od.status = RequestStatus.MENTOR_APPROVED.value
                 od.approved_by = reviewer.id
-                email_subject = "OD Forwarded to Faculty"
-                email_recipients = [applicant.email]
-                email_body = (
-                    f"Dear {applicant.full_name or applicant.username},\n\n"
-                    f"Your OD request for {od.event_date} was approved by mentor "
-                    f"{reviewer.full_name or reviewer.username} and forwarded to the Faculty advisor.\n\n"
-                    f"Comment: {comment or 'No comment'}\n"
-                )
                 flash_message = "OD approved by mentor and forwarded to the Faculty."
                 flash_category = "success"
             elif reviewer.role == Role.FACULTY.value:
                 od.status = RequestStatus.FACULTY_APPROVED.value
                 od.approved_by = reviewer.id
-                email_subject = "OD Forwarded to HOD"
-                email_recipients = [applicant.email]
-                email_body = (
-                    f"Dear {applicant.full_name or applicant.username},\n\n"
-                    f"Your OD request for {od.event_date} was approved by faculty "
-                    f"{reviewer.full_name or reviewer.username} and forwarded to the HOD.\n\n"
-                    f"Comment: {comment or 'No comment'}\n"
-                )
                 flash_message = "OD approved by faculty and forwarded to the HOD."
                 flash_category = "success"
             elif reviewer.role == Role.HOD.value:
                 od.status = RequestStatus.APPROVED.value
                 od.approved_by = reviewer.id
-                email_subject = "OD Approved"
-                email_recipients = [applicant.email]
-                email_body = (
-                    f"Dear {applicant.full_name or applicant.username},\n\n"
-                    f"Your OD request for {od.event_date} has been approved by the HOD.\n\n"
-                    f"Comment: {comment or 'No comment'}\n"
-                )
+                if applicant.email:
+                    email_recipients = [applicant.email.strip()]
+                    email_subject, email_body, email_html = build_application_decision_email(
+                        kind="od",
+                        app_id=od.id,
+                        student_name=applicant.full_name or applicant.username,
+                        duration_text=str(od.event_date),
+                        approved=True,
+                        comment=comment,
+                    )
                 flash_message = "OD fully approved."
                 flash_category = "success"
             else:
@@ -544,13 +515,16 @@ def apply_od_review(od_id, reviewer_id, action, comment):
         else:
             od.status = RequestStatus.REJECTED.value
             od.approved_by = reviewer.id
-            email_subject = "OD Rejected"
-            email_recipients = [applicant.email]
-            email_body = (
-                f"Dear {applicant.full_name or applicant.username},\n\n"
-                f"Your OD request for {od.event_date} has been rejected.\n\n"
-                f"Comment: {comment or 'No comment'}\n"
-            )
+            if applicant.email:
+                email_recipients = [applicant.email.strip()]
+                email_subject, email_body, email_html = build_application_decision_email(
+                    kind="od",
+                    app_id=od.id,
+                    student_name=applicant.full_name or applicant.username,
+                    duration_text=str(od.event_date),
+                    approved=False,
+                    comment=comment,
+                )
             flash_message = "OD request rejected."
             flash_category = "warning"
 
@@ -572,7 +546,7 @@ def apply_od_review(od_id, reviewer_id, action, comment):
 
         if email_subject and email_recipients and email_body is not None:
             try:
-                send_email(email_subject, email_recipients, email_body)
+                send_email(email_subject, email_recipients, email_body, html_body=email_html)
             except Exception as exc:
                 current_app.logger.exception(
                     "Failed to send OD review email for OD %s: %s", od_id, exc

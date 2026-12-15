@@ -124,7 +124,7 @@ export const NotificationMenu: React.FC<NotificationMenuProps> = ({
 
       {/* Popover Menu */}
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-surface border border-border rounded-xl shadow-lg py-2 z-50 animate-fadeIn overflow-hidden">
+        <div className="fixed inset-x-4 top-[68px] sm:inset-x-auto sm:absolute sm:top-full sm:right-0 sm:mt-2.5 sm:w-96 bg-surface border border-border rounded-xl shadow-lg py-2 z-50 animate-fadeIn overflow-hidden">
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-border">
             <div className="flex items-center gap-2">

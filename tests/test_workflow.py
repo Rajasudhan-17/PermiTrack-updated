@@ -152,3 +152,110 @@ def test_od_rejection_workflow(app, seed_data):
     assert success is True
     assert od.status == RequestStatus.REJECTED.value
 
+
+def test_single_final_email_policy_and_html_template(app, seed_data, monkeypatch):
+    from leave_app.models import EmailQueue, OD
+    from leave_app.services.workflows import apply_od_review
+
+    app.config["MAIL_DELIVERY_MODE"] = "queue"
+    EmailQueue.query.delete()
+    db.session.commit()
+
+    student = seed_data["student"]
+    mentor = seed_data["mentor"]
+    faculty = seed_data["faculty"]
+    hod = seed_data["hod"]
+
+    # Leave submission + intermediate mentor/faculty approvals produce zero emails
+    start_date = date.today() + timedelta(days=5)
+    end_date = start_date + timedelta(days=1)
+    ok, leave, _ = submit_leave_request(student, start_date, end_date, "Conference", False)
+    assert ok is True
+    assert EmailQueue.query.count() == 0
+
+    assert apply_leave_review(leave.id, mentor.id, "APPROVE", "OK")[0] is True
+    assert EmailQueue.query.count() == 0
+
+    assert apply_leave_review(leave.id, faculty.id, "APPROVE", "OK")[0] is True
+    assert EmailQueue.query.count() == 0
+
+    # Final HOD approval queues exactly 1 styled HTML email to the student
+    assert apply_leave_review(leave.id, hod.id, "APPROVE", "Granted")[0] is True
+    assert EmailQueue.query.count() == 1
+    queued = EmailQueue.query.first()
+    assert "Approved" in queued.subject
+    assert student.email in queued.recipients
+    assert "#211F26" in queued.body
+    assert "Application Approved!" in queued.body
+
+    # OD intermediate stages produce zero additional emails; rejection produces 1 email
+    EmailQueue.query.delete()
+    db.session.commit()
+
+    od = OD(
+        requested_by=student.id,
+        faculty_id=faculty.id,
+        event_date=date.today() + timedelta(days=8),
+        reason="Robotics Expo",
+        status=RequestStatus.PENDING.value,
+    )
+    db.session.add(od)
+    db.session.commit()
+
+    assert apply_od_review(od.id, mentor.id, "APPROVE", "OK")[0] is True
+    assert EmailQueue.query.count() == 0
+
+    assert apply_od_review(od.id, faculty.id, "REJECT", "Missing invite")[0] is True
+    assert EmailQueue.query.count() == 1
+    rej_mail = EmailQueue.query.first()
+    assert "Rejected" in rej_mail.subject
+    assert "Application Rejected" in rej_mail.body
+
+
+def test_forgot_password_otp_sends_immediately_and_resets_password(app, client, seed_data, monkeypatch):
+    import re
+    from leave_app.services import emailing
+
+    app.config["MAIL_DELIVERY_MODE"] = "queue"
+    sent_messages = []
+
+    def fake_send_now(subject, recipients, body, html_body=None):
+        sent_messages.append({"subject": subject, "recipients": recipients, "body": body, "html": html_body})
+
+    monkeypatch.setattr(emailing, "send_email_now", fake_send_now)
+    student = seed_data["student"]
+
+    # Request OTP via API
+    res = client.post("/api/v1/auth/forgot-password", json={"identifier": student.username})
+    assert res.status_code == 200
+    assert len(sent_messages) == 1
+    msg = sent_messages[0]
+    assert msg["recipients"] == [student.email]
+    assert "Password Reset OTP" in msg["body"]
+    assert msg["html"] is not None and "#211F26" in msg["html"]
+
+    match = re.search(r"OTP Code:\s*(\d{6})", msg["body"])
+    assert match is not None
+    otp_code = match.group(1)
+
+    # Verify OTP and set a new password
+    reset_res = client.post(
+        "/api/v1/auth/verify-otp",
+        json={
+            "email_or_username": student.username,
+            "otp": otp_code,
+            "new_password": "NewSecurePassword123",
+        },
+    )
+    assert reset_res.status_code == 200
+
+    # Old password fails, new password succeeds
+    old_login = client.post("/api/v1/auth/login", json={"username": student.username, "password": "password"})
+    assert old_login.status_code == 401
+
+    new_login = client.post(
+        "/api/v1/auth/login",
+        json={"username": student.username, "password": "NewSecurePassword123"},
+    )
+    assert new_login.status_code == 200
+

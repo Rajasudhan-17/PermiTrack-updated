@@ -78,7 +78,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({
 
       {/* Dropdown Menu */}
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-60 bg-surface border border-border rounded-xl shadow-lg py-2 z-50 animate-fadeIn">
+        <div className="absolute top-full right-0 mt-2.5 w-60 bg-surface border border-border rounded-xl shadow-lg py-2 z-50 animate-fadeIn">
           {/* Menu User Header */}
           <div className="px-4 py-2.5 border-b border-border/60">
             <p className="text-sm font-semibold text-text-primary truncate">{userName}</p>

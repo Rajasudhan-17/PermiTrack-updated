@@ -260,18 +260,17 @@ def api_forgot_password():
     db.session.add(otp_token)
     db.session.commit()
 
-    # Send OTP email
+    # Send OTP email immediately (falls back to queue only if direct delivery fails)
     from ..services.emailing import send_email
+    from ..services.email_templates import build_otp_reset_email
     from ..services.audit import log_audit_event
-    subject = "Permitrack Password Reset OTP"
-    body = (
-        f"Hello {user.full_name or user.username},\n\n"
-        f"You requested to reset your password for Permitrack. Use the OTP code below to complete the reset:\n\n"
-        f"OTP Code: {otp_code}\n\n"
-        f"This OTP is valid for 10 minutes. If you did not request a password reset, you can safely ignore this message."
+    subject, body, html_body = build_otp_reset_email(
+        recipient_name=user.full_name or user.username,
+        otp_code=otp_code,
+        expires_minutes=10,
     )
     try:
-        send_email(subject, [user.email], body)
+        send_email(subject, [user.email.strip()], body, html_body=html_body, immediate=True)
         log_audit_event("PASSWORD_RESET_REQUESTED", user)
     except Exception as exc:
         from flask import current_app
@@ -908,7 +907,6 @@ def api_create_od(current_user):
     from flask import current_app
     from ..models import OD, RequestStatus
     from ..services.audit import log_audit_event
-    from ..services.emailing import send_email
     from ..services.uploads import save_uploaded_file, validate_uploaded_proof
 
     if current_user.role != Role.STUDENT.value:
@@ -970,20 +968,6 @@ def api_create_od(current_user):
     db.session.add(od)
     db.session.commit()
     log_audit_event("OD_REQUESTED", od)
-
-    if coordinator and coordinator.email:
-        try:
-            send_email(
-                "New OD Request Submitted",
-                [coordinator.email],
-                (
-                    f"Hello {coordinator.full_name or coordinator.username},\n\n"
-                    f"{current_user.full_name or current_user.username} submitted an OD request for {event_date}.\n\n"
-                    f"Reason: {reason}\n"
-                ),
-            )
-        except Exception:
-            current_app.logger.exception("Failed to queue OD notification email for OD %s", od.id)
 
     return jsonify({"message": "OD request submitted successfully", "od_id": od.id}), 201
 

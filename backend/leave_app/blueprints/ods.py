@@ -76,21 +76,6 @@ def apply_od():
         db.session.commit()
         log_audit_event("OD_REQUESTED", od)
 
-        event_coordinator = db.session.get(User, event_coordinator_id)
-        if event_coordinator and event_coordinator.email:
-            try:
-                send_email(
-                    "New OD Request Submitted",
-                    [event_coordinator.email],
-                    (
-                        f"Hello {event_coordinator.full_name or event_coordinator.username},\n\n"
-                        f"{current_user.full_name or current_user.username} submitted an OD request for {event_date}.\n\n"
-                        f"Reason: {reason}\n"
-                    ),
-                )
-            except Exception:
-                current_app.logger.exception("Failed to queue OD submission email for OD %s", od.id)
-
         flash("OD request submitted successfully.", "success")
         return redirect(url_for("ods.my_ods"))
 

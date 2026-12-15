@@ -29,12 +29,29 @@ def mail_is_configured():
     return bool(current_app.config.get("MAIL_USERNAME") and sender)
 
 
-def queue_email(subject, recipients, body):
+def serialize_email_body(body, html_body=None):
+    if not html_body:
+        return body
+    return json.dumps({"__pt_email_v1": True, "text": body, "html": html_body})
+
+
+def deserialize_email_body(raw_value):
+    if isinstance(raw_value, str) and raw_value.startswith('{"__pt_email_v1"'):
+        try:
+            payload = json.loads(raw_value)
+            if isinstance(payload, dict) and payload.get("__pt_email_v1"):
+                return payload.get("text", ""), payload.get("html")
+        except Exception:
+            pass
+    return raw_value, None
+
+
+def queue_email(subject, recipients, body, html_body=None):
     # Always queue the email, even if not fully configured (allows fallback file generation)
     queued_email = EmailQueue(
         subject=subject,
         recipients=serialize_recipients(recipients),
-        body=body,
+        body=serialize_email_body(body, html_body=html_body),
         status=EmailStatus.QUEUED.value,
         available_at=utcnow(),
     )
@@ -43,7 +60,7 @@ def queue_email(subject, recipients, body):
     return queued_email
 
 
-def send_email_now(subject, recipients, body):
+def send_email_now(subject, recipients, body, html_body=None):
     if not recipients:
         return
 
@@ -68,18 +85,18 @@ def send_email_now(subject, recipients, body):
         return
 
     if current_app.config.get("MAIL_BACKEND", "smtp") == "brevo_api":
-        send_email_via_brevo_api(subject, recipients, body)
+        send_email_via_brevo_api(subject, recipients, body, html_body=html_body)
         return
 
     username = current_app.config.get("MAIL_USERNAME")
     sender = current_app.config.get("MAIL_DEFAULT_SENDER") or username
 
-    msg = Message(subject=subject, sender=sender, recipients=recipients, body=body)
+    msg = Message(subject=subject, sender=sender, recipients=recipients, body=body, html=html_body)
     mail.send(msg)
 
 
 
-def send_email_via_brevo_api(subject, recipients, body):
+def send_email_via_brevo_api(subject, recipients, body, html_body=None):
     sender_email = current_app.config["MAIL_DEFAULT_SENDER"]
     sender_name = current_app.config.get("BREVO_SENDER_NAME") or sender_email
     payload = {
@@ -88,6 +105,8 @@ def send_email_via_brevo_api(subject, recipients, body):
         "subject": subject,
         "textContent": body,
     }
+    if html_body:
+        payload["htmlContent"] = html_body
     request_body = json.dumps(payload).encode("utf-8")
     headers = {
         "accept": "application/json",
@@ -114,22 +133,22 @@ def send_email_via_brevo_api(subject, recipients, body):
         raise RuntimeError(f"Brevo API request failed: {exc.reason}") from exc
 
 
-def send_email(subject, recipients, body):
+def send_email(subject, recipients, body, html_body=None, immediate=False):
     mode = current_app.config.get("MAIL_DELIVERY_MODE", "queue")
-    if mode == "sync":
+    if immediate or mode == "sync":
         try:
-            send_email_now(subject, recipients, body)
+            send_email_now(subject, recipients, body, html_body=html_body)
             return
         except Exception as exc:
             current_app.logger.warning(
-                "Synchronous email send failed for '%s', falling back to queue: %s",
+                "Direct email send failed for '%s', falling back to queue: %s",
                 subject,
                 exc,
             )
-            queue_email(subject, recipients, body)
+            queue_email(subject, recipients, body, html_body=html_body)
             return
 
-    queue_email(subject, recipients, body)
+    queue_email(subject, recipients, body, html_body=html_body)
 
 
 def recover_orphaned_sending_emails(now=None, stale_minutes=5, max_retries=None):
@@ -222,9 +241,13 @@ def process_email_queue(limit=None):
 
     for queued_email in claimed:
         recipients = deserialize_recipients(queued_email.recipients)
+        text_body, html_body = deserialize_email_body(queued_email.body)
 
         try:
-            send_email_now(queued_email.subject, recipients, queued_email.body)
+            if html_body is not None:
+                send_email_now(queued_email.subject, recipients, text_body, html_body=html_body)
+            else:
+                send_email_now(queued_email.subject, recipients, text_body)
         except Exception as exc:
             current_app.logger.warning("Failed to send queued email '%s': %s", queued_email.subject, exc)
             queued_email.last_error = str(exc)
