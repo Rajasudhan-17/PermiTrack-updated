@@ -162,7 +162,7 @@ export const Sidebar: React.FC<NavbarProps> = ({
   return (
     <aside
       aria-label="Primary Sidebar Navigation"
-      className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 sticky top-0 h-screen bg-hero border-r border-white/[0.07] z-30 select-none"
+      className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 lg:w-64 bg-hero border-r border-white/[0.07] z-30 select-none"
     >
       {/* Sidebar Top Brand */}
       <div className="h-16 px-5 flex items-center gap-3 border-b border-white/[0.07] shrink-0">
