@@ -177,3 +177,127 @@ def test_save_attendance_sheet_and_sync(app):
         summary = get_student_attendance_summary(student.id)
         assert summary["total"] == 1
         assert summary["leave"] == 1
+
+
+def test_approved_leave_and_od_do_not_count_until_attendance_marked(app):
+    """Approved Leave/OD must not create working days or affect attendance % until faculty marks attendance."""
+    with app.app_context():
+        dept = Department(name="IT Marking Rule Dept")
+        db.session.add(dept)
+        db.session.commit()
+
+        faculty = User(username="fac_rule", email="fac_rule@example.com", _role=Role.FACULTY.value, department_id=dept.id)
+        hod = User(username="hod_rule", email="hod_rule@example.com", _role=Role.HOD.value, department_id=dept.id)
+        faculty.set_password("Pass123!")
+        hod.set_password("Pass123!")
+        db.session.add_all([faculty, hod])
+        db.session.commit()
+
+        dept.hod_id = hod.id
+        cg = ClassGroup(department_id=dept.id, year=2, section="A", faculty_id=faculty.id)
+        db.session.add(cg)
+        db.session.commit()
+
+        student = User(
+            username="student_rule",
+            email="student_rule@example.com",
+            _role=Role.STUDENT.value,
+            department_id=dept.id,
+            class_group_id=cg.id,
+            register_number="REG901",
+        )
+        student.set_password("Pass123!")
+        db.session.add(student)
+        db.session.commit()
+
+        # Day 1 is marked Present; Days 2 and 3 have NO marked attendance yet
+        day1 = date(2026, 12, 1)
+        day2 = date(2026, 12, 2)
+        day3 = date(2026, 12, 3)
+
+        save_attendance_sheet(
+            cg.id,
+            day1,
+            {student.id: {"status": AttendanceStatus.PRESENT.value, "reason": "", "leave_id": None, "od_id": None}},
+            faculty,
+        )
+
+        leave = Leave(
+            requested_by=student.id,
+            start_date=day2,
+            end_date=day2,
+            reason="Medical appointment",
+            status=RequestStatus.FACULTY_APPROVED.value,
+        )
+        od = OD(
+            requested_by=student.id,
+            event_date=day3,
+            reason="Symposium presentation",
+            status=RequestStatus.FACULTY_APPROVED.value,
+        )
+        db.session.add_all([leave, od])
+        db.session.commit()
+
+        # Approve both Leave and OD through workflow
+        ok_leave, _ = apply_leave_review(leave.id, hod.id, "APPROVE", "Approved")
+        ok_od, _ = apply_od_review(od.id, hod.id, "APPROVE", "Approved")
+        assert ok_leave is True
+        assert ok_od is True
+
+        # Un-marked Day 2 & Day 3 MUST NOT be auto-inserted or counted yet
+        assert AttendanceRecord.query.filter_by(student_id=student.id).count() == 1
+        summary_before = get_student_attendance_summary(student.id)
+        assert summary_before["total"] == 1
+        assert summary_before["present"] == 1
+        assert summary_before["leave"] == 0
+        assert summary_before["od"] == 0
+        assert summary_before["percentage"] == 100.0
+
+        # When faculty opens the sheet for Day 2 & Day 3, Leave/OD are pre-filled and counted ONLY once marked
+        sheet_day2 = get_attendance_sheet(cg.id, day2)
+        assert sheet_day2[0]["status"] == AttendanceStatus.LEAVE.value
+        assert sheet_day2[0]["is_auto"] is True
+        save_attendance_sheet(
+            cg.id,
+            day2,
+            {
+                student.id: {
+                    "status": sheet_day2[0]["status"],
+                    "reason": sheet_day2[0]["reason"],
+                    "leave_id": sheet_day2[0]["leave_id"],
+                    "od_id": None,
+                }
+            },
+            faculty,
+        )
+
+        summary_after_leave_marked = get_student_attendance_summary(student.id)
+        assert summary_after_leave_marked["total"] == 2
+        assert summary_after_leave_marked["present"] == 1
+        assert summary_after_leave_marked["leave"] == 1
+        assert summary_after_leave_marked["od"] == 0
+        assert summary_after_leave_marked["percentage"] == 50.0
+
+        sheet_day3 = get_attendance_sheet(cg.id, day3)
+        assert sheet_day3[0]["status"] == AttendanceStatus.OD.value
+        assert sheet_day3[0]["is_auto"] is True
+        save_attendance_sheet(
+            cg.id,
+            day3,
+            {
+                student.id: {
+                    "status": sheet_day3[0]["status"],
+                    "reason": sheet_day3[0]["reason"],
+                    "leave_id": None,
+                    "od_id": sheet_day3[0]["od_id"],
+                }
+            },
+            faculty,
+        )
+
+        summary_after_od_marked = get_student_attendance_summary(student.id)
+        assert summary_after_od_marked["total"] == 3
+        assert summary_after_od_marked["present"] == 1
+        assert summary_after_od_marked["leave"] == 1
+        assert summary_after_od_marked["od"] == 1
+        assert summary_after_od_marked["percentage"] == 66.7

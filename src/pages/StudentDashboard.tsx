@@ -131,7 +131,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
 
   const [requests, setRequests] = useState<RequestItem[]>(props.requestsData || []);
   const [activity, setActivity] = useState<ActivityFeedItem[]>(props.activityData || []);
-  const [odSummary, setOdSummary] = useState({ approved: 0, pending: 0, rejected: 0 });
 
   const [applyLeaveModal, setApplyLeaveModal] = useState(false);
   const [applyOdModal, setApplyOdModal] = useState(false);
@@ -202,7 +201,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
 
       applyProfile(profileData);
 
-      let odApp = 0, odPen = 0, odRej = 0;
       const combinedRequests: RequestItem[] = [];
 
       (leavesData || []).forEach((l: any) => {
@@ -220,10 +218,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
       });
 
       (odsData || []).forEach((o: any) => {
-        if (o.status === 'APPROVED') odApp++;
-        else if (o.status === 'REJECTED') odRej++;
-        else odPen++;
-
         combinedRequests.push({
           id: `OD-${o.id}`,
           type: 'od',
@@ -237,7 +231,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
       });
 
       setRequests(combinedRequests);
-      setOdSummary({ approved: odApp, pending: odPen, rejected: odRej });
     } catch (err) {
       console.error('Error loading dashboard data:', err);
     }
@@ -256,7 +249,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
     totalWorkingDays: 0,
     minRequiredPercentage: 80,
   };
-  const odSummaryData = odSummary;
   const requestsData = requests;
   const activityData = activity;
 
@@ -274,9 +266,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
   const attendancePercentage = totalWorkingDays > 0 ? Math.round((effectivePresentDays / totalWorkingDays) * 100) : 100;
   const percentageDifference = attendancePercentage - minRequiredPercentage;
   const isGoodStanding = attendancePercentage >= minRequiredPercentage;
-
-  // Calculated OD Total
-  const totalOd = odSummaryData.approved + odSummaryData.pending + odSummaryData.rejected;
 
   const handleLeaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -342,10 +331,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
       : requestsData;
 
   const attendanceBars = [
-    { label: 'PRE', primary: totalWorkingDays > 0 ? Math.round((presentDays / totalWorkingDays) * 100) : 85, accent: 10 },
-    { label: 'OD', primary: totalWorkingDays > 0 ? Math.round(((odDays || 0) / totalWorkingDays) * 100) : 12, accent: 28 },
-    { label: 'LVE', primary: totalWorkingDays > 0 ? Math.round(((attendanceData.leaveDays || 0) / totalWorkingDays) * 100) : 8, accent: 22 },
-    { label: 'ABS', primary: totalWorkingDays > 0 ? Math.round((absentDays / totalWorkingDays) * 100) : 6, accent: 18 },
+    { label: 'PRE', primary: totalWorkingDays > 0 ? Math.round((presentDays / totalWorkingDays) * 100) : 0, accent: 10 },
+    { label: 'OD', primary: totalWorkingDays > 0 ? Math.round(((odDays || 0) / totalWorkingDays) * 100) : 0, accent: 28 },
+    { label: 'LVE', primary: totalWorkingDays > 0 ? Math.round(((attendanceData.leaveDays || 0) / totalWorkingDays) * 100) : 0, accent: 22 },
+    { label: 'ABS', primary: totalWorkingDays > 0 ? Math.round((absentDays / totalWorkingDays) * 100) : 0, accent: 18 },
     { label: 'ELG', primary: attendancePercentage, accent: Math.max(8, 100 - attendancePercentage) },
     { label: 'MIN', primary: minRequiredPercentage, accent: 100 - minRequiredPercentage },
   ];
@@ -430,7 +419,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
             <span className="text-xs font-medium text-text-muted block mb-1">Leave Days</span>
             <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">
               {attendanceData.leaveDays || 0}
-              <span className="text-base font-normal text-text-muted">/{totalWorkingDays}</span>
             </span>
           </div>
         </Card>
@@ -443,7 +431,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
             <span className="text-xs font-medium text-text-muted block mb-1">OD Credited</span>
             <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">
               {odDays || 0}
-              <span className="text-base font-normal text-text-muted">/{totalOd}</span>
             </span>
           </div>
         </Card>

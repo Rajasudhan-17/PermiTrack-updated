@@ -356,15 +356,17 @@ def test_sync_attendance_for_approved_leave_bulk_queries(app, seed_data):
     student = seed_data["student"]
     faculty = seed_data["faculty"]
     start = date.today() - timedelta(days=5)
-    db.session.add(
-        AttendanceRecord(
-            student_id=student.id,
-            class_group_id=student.class_group_id,
-            date=start,
-            status=AttendanceStatus.ABSENT.value,
-            marked_by=faculty.id,
+    # Mark only 2 days inside the 5-day range; the remaining 3 un-marked days must stay un-marked
+    for offset in (0, 1):
+        db.session.add(
+            AttendanceRecord(
+                student_id=student.id,
+                class_group_id=student.class_group_id,
+                date=start + timedelta(days=offset),
+                status=AttendanceStatus.ABSENT.value,
+                marked_by=faculty.id,
+            )
         )
-    )
     leave = Leave(
         requested_by=student.id,
         approved_by=faculty.id,
@@ -381,12 +383,12 @@ def test_sync_attendance_for_approved_leave_bulk_queries(app, seed_data):
     with capture_sql_queries() as queries:
         sync_attendance_for_approved_leave(leave)
 
-    # 1 user lookup + 1 bulk range AttendanceRecord select (no per-day SELECT loop)
+    # 1 bulk range AttendanceRecord select (no per-day SELECT loop, and no insert for un-marked dates)
     select_count = sum(1 for q in queries if q.upper().startswith("SELECT"))
     assert select_count <= 2, f"Expected <= 2 SELECTs, got {select_count}: {queries}"
     summary = get_student_attendance_summary(student.id)
-    assert summary["total"] == 5
-    assert summary["leave"] == 5
+    assert summary["total"] == 2
+    assert summary["leave"] == 2
 
 
 def test_admin_endpoints_and_notifications_constant_queries(client, seed_data):

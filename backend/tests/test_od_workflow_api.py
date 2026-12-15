@@ -157,7 +157,7 @@ def test_be_001_od_review_api_full_four_stage_approval_and_attendance_sync(clien
     assert r3.status_code == 200
     assert r3.get_json()["status"] == RequestStatus.FACULTY_APPROVED.value
 
-    # Stage 4: HOD -> APPROVED + attendance sync
+    # Stage 4: HOD -> APPROVED (does not insert un-marked attendance until faculty marks the day)
     r4 = client.post(
         f"/api/v1/ods/{od_id}/review",
         headers={"X-API-Token": hod_tok},
@@ -165,6 +165,37 @@ def test_be_001_od_review_api_full_four_stage_approval_and_attendance_sync(clien
     )
     assert r4.status_code == 200
     assert r4.get_json()["status"] == RequestStatus.APPROVED.value
+
+    assert AttendanceRecord.query.filter_by(student_id=student.id, od_id=od_id).first() is None
+
+    # Faculty loads & marks the attendance sheet for event_dt -> OD counts once marked
+    sheet_res = client.get(
+        f"/api/v1/attendance/sheet?class_id={student.class_group_id}&date={event_dt}",
+        headers={"X-API-Token": fac_tok},
+    )
+    assert sheet_res.status_code == 200
+    sheet_items = sheet_res.get_json()["sheet"]
+    st_row = next(item for item in sheet_items if item["student_id"] == student.id)
+    assert st_row["status"] == AttendanceStatus.OD.value
+    assert st_row["od_id"] == od_id
+
+    save_res = client.post(
+        "/api/v1/attendance/mark",
+        headers={"X-API-Token": fac_tok},
+        json={
+            "class_id": student.class_group_id,
+            "date": event_dt,
+            "records": [
+                {
+                    "student_id": student.id,
+                    "status": st_row["status"],
+                    "reason": st_row["reason"],
+                    "od_id": st_row["od_id"],
+                }
+            ],
+        },
+    )
+    assert save_res.status_code == 200
 
     att_rec = AttendanceRecord.query.filter_by(student_id=student.id, od_id=od_id).first()
     assert att_rec is not None

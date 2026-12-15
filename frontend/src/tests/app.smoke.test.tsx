@@ -11,6 +11,8 @@ import { studentsApi } from '../api/students';
 import { authApi } from '../api/auth';
 import { adminApi } from '../api/admin';
 import { leavesApi } from '../api/leaves';
+import { odApi } from '../api/od';
+import { StudentDashboard } from '../pages/StudentDashboard';
 import { App } from '../App';
 
 afterEach(() => {
@@ -273,5 +275,50 @@ describe('PermiTrack frontend hardening smoke suite', () => {
       expect(screen.getByText('Assign Student Mentor')).toBeTruthy();
     });
     expect(screen.queryByText('Create New User Account')).toBeNull();
+  });
+
+  it('displays standalone Leave Days and OD Credited counts without denominator fractions on StudentDashboard', async () => {
+    vi.spyOn(profileApi, 'getProfile').mockResolvedValue({
+      id: 7,
+      username: 'stu_7',
+      full_name: 'Student Seven',
+      email: 'stu7@example.com',
+      role: 'student',
+      roll_number: '3106240007',
+      department: 'IT',
+    });
+    vi.spyOn(leavesApi, 'getLeaves').mockResolvedValue([]);
+    vi.spyOn(odApi, 'getOds').mockResolvedValue([
+      { id: 1, event_date: '2026-12-10', reason: 'Hackathon: Tech', status: 'PENDING', applied_on: '2026-12-01' },
+      { id: 2, event_date: '2026-12-11', reason: 'Symposium: AI', status: 'APPROVED', applied_on: '2026-12-01' },
+      { id: 3, event_date: '2026-12-12', reason: 'Workshop: Cloud', status: 'APPROVED', applied_on: '2026-12-01' },
+    ] as any);
+    vi.spyOn(leavesApi, 'getDashboard').mockResolvedValue({
+      role: 'student',
+      attendance: {
+        present_days: 15,
+        absent_days: 1,
+        leave_days: 2,
+        od_days: 2,
+        total_working_days: 20,
+        percentage: 85,
+        min_required_percentage: 80,
+      },
+    } as any);
+
+    render(<StudentDashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Present Days')).toBeTruthy();
+      expect(screen.getByText('15')).toBeTruthy();
+    });
+
+    const leaveCard = screen.getByText('Leave Days').parentElement!;
+    expect(leaveCard.textContent).toBe('Leave Days2');
+    expect(leaveCard.textContent).not.toContain('/20');
+
+    const odCard = screen.getByText('OD Credited').parentElement!;
+    expect(odCard.textContent).toBe('OD Credited2');
+    expect(odCard.textContent).not.toContain('/3');
   });
 });

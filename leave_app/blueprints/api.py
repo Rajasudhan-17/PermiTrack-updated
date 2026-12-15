@@ -1268,7 +1268,15 @@ def api_profile(current_user):
     att_summary = {"percentage": 100, "total_days": 0, "present_days": 0, "absent_days": 0, "od_days": 0, "leave_days": 0}
     if role_normalized == "student":
         try:
-            att_summary = get_student_attendance_summary(current_user.id)
+            raw_att = get_student_attendance_summary(current_user.id)
+            att_summary = {
+                "percentage": raw_att["percentage"],
+                "total_days": raw_att["total"],
+                "present_days": raw_att["present"],
+                "absent_days": raw_att["absent"],
+                "od_days": raw_att["od"],
+                "leave_days": raw_att["leave"],
+            }
         except Exception:
             pass
 

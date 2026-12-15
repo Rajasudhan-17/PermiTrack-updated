@@ -164,79 +164,51 @@ def save_attendance_sheet(class_group_id, date_obj, records_data, marker_user):
 
 def sync_attendance_for_approved_leave(leave):
     """
-    When a leave request is approved by HOD, automatically updates any existing
-    attendance records for the student within the leave date range, or creates them if missing.
+    When a leave request is approved by HOD, update any *already-marked*
+    attendance records for the student within the leave date range.
+    Never create new AttendanceRecord rows for un-marked dates: days only
+    count as working days / leave days once faculty marks attendance for the day
+    (at which point get_attendance_sheet pre-fills the approved leave).
     """
     student_id = leave.requested_by
     leave_id = leave.id
     leave_reason = leave.reason
-    approved_by = leave.approved_by
     start_date = leave.start_date
     end_date = leave.end_date
 
-    student = db.session.get(User, student_id)
-    existing_by_date = {
-        r.date: r
-        for r in AttendanceRecord.query.filter(
-            AttendanceRecord.student_id == student_id,
-            AttendanceRecord.date >= start_date,
-            AttendanceRecord.date <= end_date,
-        ).all()
-    }
-    current_date = start_date
-    updated = False
-    while current_date <= end_date:
-        record = existing_by_date.get(current_date)
-        if record:
-            record.status = AttendanceStatus.LEAVE.value
-            record.reason = f"Approved Leave: {leave_reason}"
-            record.leave_id = leave_id
-            updated = True
-        elif student and student.class_group_id:
-            record = AttendanceRecord(
-                student_id=student.id,
-                class_group_id=student.class_group_id,
-                date=current_date,
-                status=AttendanceStatus.LEAVE.value,
-                reason=f"Approved Leave: {leave_reason}",
-                leave_id=leave_id,
-                marked_by=approved_by or student_id,
-                marked_on=utcnow(),
-            )
-            db.session.add(record)
-            updated = True
-        current_date = current_date.fromordinal(current_date.toordinal() + 1)
+    existing_records = AttendanceRecord.query.filter(
+        AttendanceRecord.student_id == student_id,
+        AttendanceRecord.date >= start_date,
+        AttendanceRecord.date <= end_date,
+    ).all()
+    if not existing_records:
+        return
 
-    if updated:
-        db.session.commit()
+    for record in existing_records:
+        record.status = AttendanceStatus.LEAVE.value
+        record.reason = f"Approved Leave: {leave_reason}"
+        record.leave_id = leave_id
+
+    db.session.commit()
 
 
 def sync_attendance_for_approved_od(od):
     """
-    When an OD request is approved by HOD, automatically updates any existing
-    attendance record for the student on the event date, or creates one if missing.
+    When an OD request is approved by HOD, update an *already-marked*
+    attendance record for the student on the event date.
+    Never create a new AttendanceRecord row for an un-marked date: the day only
+    counts as a working day / OD day once faculty marks attendance for the day
+    (at which point get_attendance_sheet pre-fills the approved OD).
     """
     record = AttendanceRecord.query.filter_by(
         student_id=od.requested_by, date=od.event_date
     ).first()
-    if record:
-        record.status = AttendanceStatus.OD.value
-        record.reason = f"Approved OD: {od.reason}"
-        record.od_id = od.id
-    else:
-        student = db.session.get(User, od.requested_by)
-        if student and student.class_group_id:
-            record = AttendanceRecord(
-                student_id=student.id,
-                class_group_id=student.class_group_id,
-                date=od.event_date,
-                status=AttendanceStatus.OD.value,
-                reason=f"Approved OD: {od.reason}",
-                od_id=od.id,
-                marked_by=od.approved_by or od.requested_by,
-                marked_on=utcnow(),
-            )
-            db.session.add(record)
+    if not record:
+        return
+
+    record.status = AttendanceStatus.OD.value
+    record.reason = f"Approved OD: {od.reason}"
+    record.od_id = od.id
     db.session.commit()
 
 
