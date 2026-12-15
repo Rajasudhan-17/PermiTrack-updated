@@ -195,9 +195,10 @@ def test_single_final_email_policy_and_html_template(app, seed_data, monkeypatch
     assert approved_mail["recipients"] == [student.email]
     assert approved_mail["html"] is not None
     assert "Application Details" in approved_mail["html"]
+    assert "/static/logo.png" in approved_mail["html"]
+    assert "<svg" not in approved_mail["html"]
+    assert "Please review the remark below" not in approved_mail["html"]
     assert "#172B78" in approved_mail["html"]
-    assert "#16A34A" in approved_mail["html"]
-    assert "<svg" in approved_mail["html"]
     assert "APPROVED" in approved_mail["html"]
     assert "Academic Leave" in approved_mail["html"]
     assert "Conference" in approved_mail["html"]
@@ -247,7 +248,7 @@ def test_forgot_password_otp_sends_immediately_and_resets_password(app, client, 
     msg = sent_messages[0]
     assert msg["recipients"] == [student.email]
     assert "Password Reset OTP" in msg["body"] or "reset the password" in msg["body"]
-    assert msg["html"] is not None and "#172B78" in msg["html"] and "<svg" in msg["html"]
+    assert msg["html"] is not None and "#172B78" in msg["html"] and "/static/logo.png" in msg["html"]
 
     match = re.search(r"OTP Code:\s*(\d{6})", msg["body"])
     assert match is not None
@@ -296,7 +297,8 @@ def test_all_enterprise_notification_variants_and_xss_escaping(app):
             assert subject == f"Test {meta['category']}"
             assert meta["badge"] in text_body
             assert "#172B78" in html_body
-            assert "<svg" in html_body
+            assert "/static/logo.png" in html_body
+            assert "<svg" not in html_body
             assert "<script>" not in html_body
             assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_body
 
