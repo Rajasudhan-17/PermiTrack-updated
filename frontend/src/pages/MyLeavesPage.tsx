@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Filter, Eye, Clock, FileText } from 'lucide-react';
+import { Search, Eye, Paperclip } from 'lucide-react';
 import {
   FancyApplyLeaveIcon,
 } from '../components/ui/FancyIcons';
@@ -7,18 +7,13 @@ import {
   Button,
   Card,
   Input,
-  Select,
   StatusBadge,
-  Badge,
   PageHeader,
   ProgressRing,
   EmptyState,
-  Modal,
-  Toast,
-  FileUpload
 } from '../components/ui';
-import { openProtectedFile } from '../api/client';
-import { leavesApi, LeaveApiItem } from '../api/leaves';
+import { RequestJourneyModal } from '../components/RequestJourneyModal';
+import { leavesApi, LeaveApiItem, RequestTimelineStep } from '../api/leaves';
 
 export interface LeaveRecord {
   id: string;
@@ -29,12 +24,15 @@ export interface LeaveRecord {
   type: string;
   reason: string;
   appliedOn: string;
-  status: 'APPROVED' | 'PENDING' | 'REJECTED' | 'UNDER_REVIEW';
+  status: string;
   approvalStage: string;
   proofDocument?: string;
-  reviewComment?: string;
+  reviewComment?: string | null;
+  reviewedOn?: string | null;
+  reviewerName?: string | null;
   hasProof?: boolean;
   proofUrl?: string | null;
+  timeline?: RequestTimelineStep[];
 }
 
 export const MyLeavesPage: React.FC<{
@@ -45,7 +43,7 @@ export const MyLeavesPage: React.FC<{
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [selectedLeave, setSelectedLeave] = useState<LeaveRecord | null>(null);
   const [leaves, setLeaves] = useState<LeaveRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   useEffect(() => {
     leavesApi.getLeaves()
@@ -63,11 +61,14 @@ export const MyLeavesPage: React.FC<{
             type: item.is_emergency ? 'Emergency Leave' : 'Academic Leave',
             reason: item.reason,
             appliedOn: item.applied_on || 'N/A',
-            status: (item.status as any) || 'PENDING',
-            approvalStage: `Stage: ${item.status}`,
-            reviewComment: item.review_comment,
-            hasProof: item.has_proof,
-            proofUrl: item.proof_url,
+            status: item.status || 'PENDING',
+            approvalStage: item.current_stage_label || `Stage: ${item.status}`,
+            reviewComment: item.review_comment || null,
+            reviewedOn: item.reviewed_on || null,
+            reviewerName: item.reviewer_name || null,
+            hasProof: Boolean(item.has_proof),
+            proofUrl: item.proof_url || (item.has_proof ? `/api/v1/leaves/${item.id}/proof` : null),
+            timeline: item.timeline,
           };
         });
         setLeaves(mapped);
@@ -76,11 +77,22 @@ export const MyLeavesPage: React.FC<{
       .finally(() => setLoading(false));
   }, []);
 
+  const openLeaveJourney = (leave: LeaveRecord) => {
+    setSelectedLeave(leave);
+    onViewDetailsClick?.(leave);
+  };
+
   const filteredLeaves = leaves.filter((leave) => {
     const matchesSearch = leave.reason.toLowerCase().includes(searchTerm.toLowerCase()) ||
                           leave.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
                           leave.type.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = statusFilter === 'ALL' || leave.status === statusFilter;
+    const statusUpper = String(leave.status).toUpperCase();
+    const matchesStatus =
+      statusFilter === 'ALL'
+        ? true
+        : statusFilter === 'PENDING'
+          ? !['APPROVED', 'REJECTED'].includes(statusUpper)
+          : statusUpper === statusFilter;
     return matchesSearch && matchesStatus;
   });
 
@@ -207,12 +219,12 @@ export const MyLeavesPage: React.FC<{
                   {leaves.slice(0, 8).map((leave) => (
                     <div
                       key={leave.id}
-                      onClick={() => setSelectedLeave(leave)}
+                      onClick={() => openLeaveJourney(leave)}
                       className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 cursor-pointer hover:bg-surface-elevated/60 -mx-2 px-2 rounded-md transition-colors"
                     >
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-text-primary truncate">{leave.startDate}</div>
-                        <div className="text-[11px] text-text-muted truncate mt-0.5">{leave.reason}</div>
+                        <div className="text-[11px] text-text-muted truncate mt-0.5">{leave.approvalStage}</div>
                       </div>
                       <StatusBadge status={leave.status} showIcon={false} size="sm" />
                     </div>
@@ -270,18 +282,24 @@ export const MyLeavesPage: React.FC<{
                   {filteredLeaves.map((leave) => (
                     <div
                       key={leave.id}
-                      onClick={() => setSelectedLeave(leave)}
-                      className="p-3 rounded-pill border border-border bg-surface hover:bg-surface-elevated transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                      onClick={() => openLeaveJourney(leave)}
+                      className="p-3 rounded-xl border border-border bg-surface hover:bg-surface-elevated transition-colors flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0 pl-1">
                         <div className="w-8 h-8 rounded-full bg-primary-subtle text-primary font-bold text-[11px] flex items-center justify-center shrink-0">
                           {leave.totalDays}d
                         </div>
                         <div className="min-w-0">
-                          <div className="text-xs font-bold text-text-primary truncate">
-                            {leave.type} <span className="font-mono text-primary font-semibold">• {leave.id}</span>
+                          <div className="text-xs font-bold text-text-primary truncate flex items-center gap-1.5">
+                            <span>{leave.type}</span>
+                            <span className="font-mono text-primary font-semibold">• {leave.id}</span>
+                            {leave.hasProof && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-text-muted">
+                                <Paperclip className="w-3 h-3" /> Proof
+                              </span>
+                            )}
                           </div>
-                          <div className="text-[11px] text-text-muted truncate">{leave.reason}</div>
+                          <div className="text-[11px] text-text-muted truncate">{leave.reason} • {leave.approvalStage}</div>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -294,10 +312,10 @@ export const MyLeavesPage: React.FC<{
                           icon={<Eye className="w-3.5 h-3.5" />}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedLeave(leave);
+                            openLeaveJourney(leave);
                           }}
                         >
-                          View
+                          Track Journey
                         </Button>
                       </div>
                     </div>
@@ -340,109 +358,51 @@ export const MyLeavesPage: React.FC<{
         <div className="hidden" />
       )}
 
-      {/* Leave Detail Modal */}
-      {selectedLeave && (
-        <Modal
-          isOpen={Boolean(selectedLeave)}
-          onClose={() => setSelectedLeave(null)}
-          title={`Leave Request Details — ${selectedLeave.id}`}
-          description={`Applied on ${selectedLeave.appliedOn}`}
-          footer={
-            <Button variant="secondary" onClick={() => setSelectedLeave(null)}>
-              Close
-            </Button>
+      {/* Leave Journey & Proof Modal */}
+      <RequestJourneyModal
+        request={
+          selectedLeave
+            ? {
+                id: selectedLeave.id,
+                rawId: selectedLeave.numericId,
+                type: 'leave',
+                title: selectedLeave.type,
+                startDate: selectedLeave.startDate,
+                endDate: selectedLeave.endDate,
+                appliedOn: selectedLeave.appliedOn,
+                status: selectedLeave.status,
+                currentStage: selectedLeave.approvalStage,
+                reason: selectedLeave.reason,
+                reviewComment: selectedLeave.reviewComment,
+                reviewedOn: selectedLeave.reviewedOn,
+                reviewerName: selectedLeave.reviewerName,
+                hasProof: selectedLeave.hasProof,
+                proofUrl: selectedLeave.proofUrl,
+                timeline: selectedLeave.timeline,
+              }
+            : null
+        }
+        onClose={() => setSelectedLeave(null)}
+        onUploadProof={async (file) => {
+          if (!selectedLeave) return;
+          try {
+            await leavesApi.uploadProof(selectedLeave.numericId, file);
+            const proofUrl = `/api/v1/leaves/${selectedLeave.numericId}/proof`;
+            setSelectedLeave({
+              ...selectedLeave,
+              hasProof: true,
+              proofUrl,
+            });
+            setLeaves((prev) =>
+              prev.map((l) =>
+                l.numericId === selectedLeave.numericId ? { ...l, hasProof: true, proofUrl } : l
+              )
+            );
+          } catch (err: any) {
+            alert(err.message || 'Failed to upload proof document');
           }
-        >
-          <div className="space-y-4 text-xs sm:text-sm">
-            <div className="grid grid-cols-2 gap-4 p-3 bg-bg-secondary rounded-lg border border-border">
-              <div>
-                <span className="text-text-muted block text-xs">Status:</span>
-                <StatusBadge status={selectedLeave.status} size="sm" className="mt-1" />
-              </div>
-              <div>
-                <span className="text-text-muted block text-xs">Category:</span>
-                <span className="font-semibold text-text-primary">{selectedLeave.type}</span>
-              </div>
-              <div>
-                <span className="text-text-muted block text-xs">Start Date:</span>
-                <span className="font-medium text-text-primary">{selectedLeave.startDate}</span>
-              </div>
-              <div>
-                <span className="text-text-muted block text-xs">End Date:</span>
-                <span className="font-medium text-text-primary">{selectedLeave.endDate}</span>
-              </div>
-            </div>
-
-            <div>
-              <span className="text-text-muted block text-xs font-medium mb-1">Reason Description:</span>
-              <p className="p-3 bg-surface-elevated rounded-lg border border-border text-text-primary leading-relaxed">
-                {selectedLeave.reason}
-              </p>
-            </div>
-
-            <div>
-              <span className="text-text-muted block text-xs font-medium mb-1">Approval Stage:</span>
-              <div className="p-2.5 bg-primary-subtle text-primary rounded-lg border border-primary/20 font-medium">
-                {selectedLeave.approvalStage}
-              </div>
-            </div>
-
-            {selectedLeave.hasProof ? (
-              <div>
-                <span className="text-text-muted block text-xs font-medium mb-1">Supporting Proof Document:</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  icon={<FileText className="w-4 h-4 text-primary" />}
-                  onClick={() =>
-                    void openProtectedFile(
-                      selectedLeave.proofUrl || `/api/v1/leaves/${selectedLeave.numericId}/proof`
-                    ).catch((err) => alert(err.message || 'Unable to open proof document'))
-                  }
-                >
-                  View Attached Proof Document
-                </Button>
-              </div>
-            ) : (
-              <div>
-                <span className="text-text-muted block text-xs font-medium mb-1">Upload Supporting Proof Document:</span>
-                <FileUpload
-                  label="Attach medical proof or supporting document"
-                  helperText="Accepted formats: PNG, JPG, PDF up to 10MB"
-                  onFileSelect={async (file) => {
-                    if (!file) return;
-                    try {
-                      await leavesApi.uploadProof(selectedLeave.numericId, file);
-                      const proofUrl = `/api/v1/leaves/${selectedLeave.numericId}/proof`;
-                      setSelectedLeave({
-                        ...selectedLeave,
-                        hasProof: true,
-                        proofUrl,
-                      });
-                      setLeaves((prev) =>
-                        prev.map((l) =>
-                          l.numericId === selectedLeave.numericId ? { ...l, hasProof: true, proofUrl } : l
-                        )
-                      );
-                    } catch (err: any) {
-                      alert(err.message || 'Failed to upload proof document');
-                    }
-                  }}
-                />
-              </div>
-            )}
-
-            {selectedLeave.reviewComment && (
-              <div>
-                <span className="text-text-muted block text-xs font-medium mb-1">Faculty / Mentor Review Comment:</span>
-                <div className="p-3 bg-bg-secondary rounded-lg border border-border text-text-secondary italic">
-                  "{selectedLeave.reviewComment}"
-                </div>
-              </div>
-            )}
-          </div>
-        </Modal>
-      )}
+        }}
+      />
     </div>
   );
 };

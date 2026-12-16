@@ -1,4 +1,5 @@
 import { client } from './client';
+import type { RequestTimelineStep } from './leaves';
 
 export interface OdApiItem {
   id: number;
@@ -7,6 +8,10 @@ export interface OdApiItem {
   reason: string;
   applied_on: string;
   review_comment?: string;
+  reviewed_on?: string | null;
+  reviewer_name?: string | null;
+  current_stage_label?: string;
+  timeline?: RequestTimelineStep[];
   has_proof?: boolean;
   proof_url?: string | null;
 }

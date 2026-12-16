@@ -5,11 +5,12 @@ from ..extensions import db
 from ..models import AuditLog, utcnow
 
 
-def log_audit_event(action, target=None, details=None):
-    try:
-        actor_id = current_user.id if current_user and current_user.is_authenticated else None
-    except Exception:
-        actor_id = None
+def log_audit_event(action, target=None, details=None, actor_id=None):
+    if actor_id is None:
+        try:
+            actor_id = current_user.id if current_user and current_user.is_authenticated else None
+        except Exception:
+            actor_id = None
 
     try:
         ip_address = request.remote_addr if request else "unknown"

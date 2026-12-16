@@ -301,3 +301,65 @@ def test_approved_leave_and_od_do_not_count_until_attendance_marked(app):
         assert summary_after_od_marked["leave"] == 1
         assert summary_after_od_marked["od"] == 1
         assert summary_after_od_marked["percentage"] == 66.7
+
+
+def test_student_calendar_and_leave_journey_timeline_api(client, seed_data):
+    """Verify student calendar endpoint and multi-stage Flipkart-style timeline metadata in /api/v1/leaves."""
+    student = seed_data["student"]
+    mentor = seed_data["mentor"]
+    faculty = seed_data["faculty"]
+    hod = seed_data["hod"]
+
+    day_present = date(2026, 12, 10)
+    day_absent = date(2026, 12, 11)
+    save_attendance_sheet(
+        student.class_group_id,
+        day_present,
+        {student.id: {"status": AttendanceStatus.PRESENT.value, "reason": "", "leave_id": None, "od_id": None}},
+        faculty,
+    )
+    save_attendance_sheet(
+        student.class_group_id,
+        day_absent,
+        {student.id: {"status": AttendanceStatus.ABSENT.value, "reason": "Uninformed", "leave_id": None, "od_id": None}},
+        faculty,
+    )
+
+    leave = Leave(
+        requested_by=student.id,
+        start_date=date(2026, 12, 14),
+        end_date=date(2026, 12, 15),
+        reason="Medical Rest",
+        status=RequestStatus.PENDING.value,
+    )
+    db.session.add(leave)
+    db.session.commit()
+
+    # Mentor approves, Faculty rejects -> timeline must reflect both decisions accurately
+    ok1, _ = apply_leave_review(leave.id, mentor.id, "APPROVE", "Looks genuine")
+    ok2, _ = apply_leave_review(leave.id, faculty.id, "REJECT", "Attach prescription")
+    assert ok1 is True
+    assert ok2 is True
+
+    tok_res = client.post("/api/v1/auth/login", json={"username": student.username, "password": "password"})
+    token = tok_res.get_json()["token"]
+
+    cal_res = client.get("/api/v1/attendance/my-calendar", headers={"X-API-Token": token})
+    assert cal_res.status_code == 200
+    cal_records = cal_res.get_json()["records"]
+    assert [r["date"] for r in cal_records] == ["2026-12-10", "2026-12-11"]
+    assert [r["status"] for r in cal_records] == ["PRESENT", "ABSENT"]
+
+    leaves_res = client.get("/api/v1/leaves", headers={"X-API-Token": token})
+    assert leaves_res.status_code == 200
+    items = leaves_res.get_json()
+    assert len(items) == 1
+    item = items[0]
+    assert "Rejected by" in item["current_stage_label"]
+    steps = {s["key"]: s for s in item["timeline"]}
+    assert steps["submitted"]["state"] == "completed"
+    assert steps["mentor"]["state"] == "approved"
+    assert steps["mentor"]["comment"] == "Looks genuine"
+    assert steps["faculty"]["state"] == "rejected"
+    assert steps["faculty"]["comment"] == "Attach prescription"
+    assert steps["hod"]["state"] == "cancelled"

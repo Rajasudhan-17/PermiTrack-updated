@@ -12,7 +12,10 @@ import { authApi } from '../api/auth';
 import { adminApi } from '../api/admin';
 import { leavesApi } from '../api/leaves';
 import { odApi } from '../api/od';
+import * as apiClient from '../api/client';
 import { StudentDashboard } from '../pages/StudentDashboard';
+import { MyLeavesPage } from '../pages/MyLeavesPage';
+import { MyOdsPage } from '../pages/MyOdsPage';
 import { App } from '../App';
 
 afterEach(() => {
@@ -287,7 +290,55 @@ describe('PermiTrack frontend hardening smoke suite', () => {
       roll_number: '3106240007',
       department: 'IT',
     });
-    vi.spyOn(leavesApi, 'getLeaves').mockResolvedValue([]);
+    vi.spyOn(leavesApi, 'getLeaves').mockResolvedValue([
+      {
+        id: 19,
+        start_date: '2026-12-16',
+        end_date: '2026-12-17',
+        is_emergency: false,
+        status: 'MENTOR_APPROVED',
+        reason: 'Attending medical consultation',
+        applied_on: '2026-12-15 10:00',
+        current_stage_label: 'Awaiting Class Faculty Review',
+        timeline: [
+          {
+            key: 'submitted',
+            title: 'Application Submitted',
+            role: 'Student',
+            state: 'completed',
+            actor_name: 'Student Seven',
+            timestamp: '15 Dec 2026, 10:00 AM IST',
+            detail: 'Submitted by Student Seven',
+          },
+          {
+            key: 'mentor',
+            title: 'Mentor Review',
+            role: 'Mentor',
+            state: 'approved',
+            actor_name: 'Dr. Siva Sakthi',
+            timestamp: '15 Dec 2026, 11:30 AM IST',
+            comment: 'Approved by mentor',
+            detail: 'Approved by Dr. Siva Sakthi',
+          },
+          {
+            key: 'faculty',
+            title: 'Class Faculty Review',
+            role: 'Class Faculty',
+            state: 'current',
+            actor_name: 'Prof. Arun',
+            detail: 'Awaiting review from Prof. Arun',
+          },
+          {
+            key: 'hod',
+            title: 'HOD Final Approval',
+            role: 'HOD',
+            state: 'upcoming',
+            actor_name: 'Dr. S. Maheshwari',
+            detail: 'Pending after earlier stage approval',
+          },
+        ],
+      },
+    ]);
     vi.spyOn(odApi, 'getOds').mockResolvedValue([
       { id: 1, event_date: '2026-12-10', reason: 'Hackathon: Tech', status: 'PENDING', applied_on: '2026-12-01' },
       { id: 2, event_date: '2026-12-11', reason: 'Symposium: AI', status: 'APPROVED', applied_on: '2026-12-01' },
@@ -305,6 +356,12 @@ describe('PermiTrack frontend hardening smoke suite', () => {
         min_required_percentage: 80,
       },
     } as any);
+    vi.spyOn(leavesApi, 'getMyAttendanceCalendar').mockResolvedValue({
+      records: [
+        { date: '2026-12-10', status: 'PRESENT', reason: '' },
+        { date: '2026-12-11', status: 'ABSENT', reason: 'Absent' },
+      ],
+    });
 
     render(<StudentDashboard />);
 
@@ -320,5 +377,94 @@ describe('PermiTrack frontend hardening smoke suite', () => {
     const odCard = screen.getByText('OD Credited').parentElement!;
     expect(odCard.textContent).toBe('OD Credited2');
     expect(odCard.textContent).not.toContain('/3');
+
+    // Calendar & Purple Pie Chart replace Attendance Overview & Notices & Rules; bottom section has single Recent Applications
+    expect(screen.getByText('Attendance Calendar')).toBeTruthy();
+    expect(screen.getByText('Attendance Percentage')).toBeTruthy();
+    expect(screen.queryByText('Attendance Overview')).toBeNull();
+    expect(screen.queryByText('Notices & Rules')).toBeNull();
+    expect(screen.queryByText('Leave & OD Timeline')).toBeNull();
+    expect(screen.queryByText('Request Overview')).toBeNull();
+
+    // Clicking a detailed application opens the Flipkart-style approval journey timeline modal
+    fireEvent.click(screen.getByText('Attending medical consultation'));
+    await waitFor(() => {
+      expect(screen.getByText('Leave Application Journey')).toBeTruthy();
+      expect(screen.getByText('Approval Timeline')).toBeTruthy();
+      expect(screen.getByText('Approved by Dr. Siva Sakthi')).toBeTruthy();
+      expect(screen.getByText('Awaiting review from Prof. Arun')).toBeTruthy();
+    });
+  });
+
+  it('shows Flipkart-style approval timeline and proof viewing inside MyLeavesPage and MyOdsPage', async () => {
+    const openSpy = vi.spyOn(apiClient, 'openProtectedFile').mockResolvedValue();
+
+    vi.spyOn(leavesApi, 'getLeaves').mockResolvedValue([
+      {
+        id: 31,
+        start_date: '2026-12-18',
+        end_date: '2026-12-19',
+        is_emergency: false,
+        status: 'FACULTY_APPROVED',
+        reason: 'Medical leave with certificate',
+        applied_on: '2026-12-14 09:30',
+        current_stage_label: 'Awaiting HOD Final Approval',
+        has_proof: true,
+        proof_url: '/api/v1/leaves/31/proof',
+        timeline: [
+          { key: 'submitted', title: 'Application Submitted', role: 'Student', state: 'completed', detail: 'Submitted by Student' },
+          { key: 'mentor', title: 'Mentor Review', role: 'Mentor', state: 'approved', actor_name: 'Dr. Siva Sakthi', detail: 'Approved by Dr. Siva Sakthi' },
+          { key: 'faculty', title: 'Class Faculty Review', role: 'Class Faculty', state: 'approved', actor_name: 'Prof. Arun', detail: 'Approved by Prof. Arun' },
+          { key: 'hod', title: 'HOD Final Approval', role: 'HOD', state: 'current', detail: 'Awaiting review from Dr. S. Maheshwari' },
+        ],
+      },
+    ]);
+
+    const { unmount } = render(<MyLeavesPage />);
+    await waitFor(() => {
+      expect(screen.getAllByText('Track Journey').length).toBeGreaterThan(0);
+    });
+    fireEvent.click(screen.getAllByText('Track Journey')[0]);
+
+    await waitFor(() => {
+      expect(screen.getByText('Leave Application Journey')).toBeTruthy();
+      expect(screen.getByText('Approval Timeline')).toBeTruthy();
+      expect(screen.getByText('View Attached Proof')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText('View Attached Proof'));
+    expect(openSpy).toHaveBeenCalledWith('/api/v1/leaves/31/proof');
+    unmount();
+
+    vi.spyOn(odApi, 'getOds').mockResolvedValue([
+      {
+        id: 44,
+        event_date: '2026-12-22',
+        reason: 'IEEE Hackathon: Paper Presentation',
+        status: 'MENTOR_APPROVED',
+        applied_on: '2026-12-15 11:00',
+        current_stage_label: 'Awaiting Class Faculty Review',
+        has_proof: true,
+        proof_url: '/api/v1/ods/44/proof',
+        timeline: [
+          { key: 'submitted', title: 'Application Submitted', role: 'Student', state: 'completed', detail: 'Submitted by Student' },
+          { key: 'mentor', title: 'Mentor Review', role: 'Mentor', state: 'approved', actor_name: 'Dr. Siva Sakthi', detail: 'Approved by Dr. Siva Sakthi' },
+          { key: 'faculty', title: 'Class Faculty Review', role: 'Class Faculty', state: 'current', detail: 'Awaiting review from Prof. Arun' },
+        ],
+      },
+    ]);
+
+    render(<MyOdsPage />);
+    await waitFor(() => {
+      expect(screen.getAllByText('Track Journey').length).toBeGreaterThan(0);
+    });
+    fireEvent.click(screen.getAllByText('Track Journey')[0]);
+
+    await waitFor(() => {
+      expect(screen.getByText('On Duty (OD) Journey')).toBeTruthy();
+      expect(screen.getByText('Approval Timeline')).toBeTruthy();
+      expect(screen.getByText('View Attached Proof')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText('View Attached Proof'));
+    expect(openSpy).toHaveBeenCalledWith('/api/v1/ods/44/proof');
   });
 });

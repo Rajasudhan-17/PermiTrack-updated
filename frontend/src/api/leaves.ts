@@ -1,5 +1,22 @@
 import { client } from './client';
 
+export interface RequestTimelineStep {
+  key: string;
+  title: string;
+  role: string;
+  state: 'completed' | 'approved' | 'rejected' | 'current' | 'upcoming' | 'cancelled';
+  actor_name?: string | null;
+  timestamp?: string | null;
+  comment?: string | null;
+  detail?: string | null;
+}
+
+export interface AttendanceCalendarRecord {
+  date: string;
+  status: 'PRESENT' | 'ABSENT' | 'LEAVE' | 'OD';
+  reason?: string;
+}
+
 export interface LeaveApiItem {
   id: number;
   start_date: string;
@@ -9,6 +26,10 @@ export interface LeaveApiItem {
   reason: string;
   applied_on: string;
   review_comment?: string;
+  reviewed_on?: string | null;
+  reviewer_name?: string | null;
+  current_stage_label?: string;
+  timeline?: RequestTimelineStep[];
   has_proof?: boolean;
   proof_url?: string | null;
 }
@@ -35,6 +56,8 @@ export interface DashboardMetrics {
 
 export const leavesApi = {
   getDashboard: () => client.get<DashboardMetrics>('/dashboard'),
+
+  getMyAttendanceCalendar: () => client.get<{ records: AttendanceCalendarRecord[] }>('/attendance/my-calendar'),
 
   getLeaves: () => client.get<LeaveApiItem[]>('/leaves'),
 

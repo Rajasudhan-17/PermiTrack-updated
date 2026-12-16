@@ -458,7 +458,8 @@ def apply_leave_review(leave_id, reviewer_id, action, comment):
         log_audit_event(
             f"LEAVE_REVIEW_{action}",
             leave,
-            details=f"Reviewer: {reviewer.username} (Role: {reviewer.role}), Comment: {comment or ''}"
+            details=f"Reviewer: {reviewer.username} (Role: {reviewer.role}), Comment: {comment or ''}",
+            actor_id=reviewer.id,
         )
 
         if leave.status == RequestStatus.APPROVED.value:
@@ -593,7 +594,8 @@ def apply_od_review(od_id, reviewer_id, action, comment):
         log_audit_event(
             f"OD_REVIEW_{action}",
             od,
-            details=f"Reviewer: {reviewer.username} (Role: {reviewer.role}), Comment: {comment or ''}"
+            details=f"Reviewer: {reviewer.username} (Role: {reviewer.role}), Comment: {comment or ''}",
+            actor_id=reviewer.id,
         )
 
         if od.status == RequestStatus.APPROVED.value:

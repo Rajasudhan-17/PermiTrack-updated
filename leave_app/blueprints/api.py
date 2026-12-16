@@ -1,6 +1,7 @@
 import hashlib
+import re
 import secrets
-from datetime import timedelta
+from datetime import timedelta, timezone
 from functools import wraps
 
 from flask import Blueprint, jsonify, request
@@ -427,12 +428,321 @@ def api_dashboard(current_user):
     return res
 
 
+_REVIEW_AUDIT_RE = re.compile(
+    r"^Reviewer:\s*(?P<username>.+?)\s*\(Role:\s*(?P<role>[^)]+)\),\s*Comment:\s*(?P<comment>.*)$",
+    re.DOTALL,
+)
+_IST_TZ = timezone(timedelta(hours=5, minutes=30))
+_ROLE_LABELS = {
+    "event_coordinator": "Event Coordinator",
+    "mentor": "Mentor",
+    "faculty": "Class Faculty",
+    "hod": "HOD",
+}
+
+
+def _fmt_timeline_ts(dt):
+    if not dt:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(_IST_TZ).strftime("%d %b %Y, %I:%M %p IST")
+
+
+def _build_request_timelines(target_type, items, student_user):
+    """Build Flipkart-style approval journey steps for Leave/OD requests with O(1) queries."""
+    if not items:
+        return {}
+
+    item_ids = [item.id for item in items]
+    action_prefix = "LEAVE_REVIEW_" if target_type == "Leave" else "OD_REVIEW_"
+    logs = (
+        AuditLog.query.options(joinedload(AuditLog.actor))
+        .filter(
+            AuditLog.target_type == target_type,
+            AuditLog.target_id.in_(item_ids),
+            AuditLog.action.in_([f"{action_prefix}APPROVE", f"{action_prefix}REJECT"]),
+        )
+        .order_by(AuditLog.timestamp.asc(), AuditLog.id.asc())
+        .all()
+    )
+
+    parsed_usernames = set()
+    user_ids = {
+        uid
+        for uid in (
+            getattr(student_user, "mentor_id", None),
+            getattr(student_user, "faculty_id", None),
+        )
+        if uid
+    }
+    if getattr(student_user, "department", None) and student_user.department.hod_id:
+        user_ids.add(student_user.department.hod_id)
+    for item in items:
+        if getattr(item, "approved_by", None):
+            user_ids.add(item.approved_by)
+        if getattr(item, "event_coordinator_id", None):
+            user_ids.add(item.event_coordinator_id)
+
+    logs_by_item = {}
+    for log in logs:
+        m = _REVIEW_AUDIT_RE.match(log.details or "")
+        uname = m.group("username").strip() if m else None
+        urole = m.group("role").strip().lower() if m else None
+        comment = m.group("comment").strip() if m else ""
+        if uname and not log.actor:
+            parsed_usernames.add(uname)
+        logs_by_item.setdefault(log.target_id, []).append(
+            {
+                "log": log,
+                "username": uname,
+                "role": urole,
+                "comment": comment,
+                "is_reject": log.action.endswith("_REJECT"),
+            }
+        )
+
+    users_by_id = {}
+    users_by_name = {}
+    if user_ids or parsed_usernames:
+        filters = []
+        if user_ids:
+            filters.append(User.id.in_(user_ids))
+        if parsed_usernames:
+            filters.append(User.username.in_(parsed_usernames))
+        for u in User.query.filter(or_(*filters)).all():
+            users_by_id[u.id] = u
+            users_by_name[u.username] = u
+
+    def _display_name(user_obj, fallback="Assigned Reviewer"):
+        if not user_obj:
+            return fallback
+        return user_obj.full_name or user_obj.username
+
+    mentor_obj = users_by_id.get(getattr(student_user, "mentor_id", None))
+    faculty_obj = users_by_id.get(getattr(student_user, "faculty_id", None))
+    hod_id = student_user.department.hod_id if getattr(student_user, "department", None) else None
+    hod_obj = users_by_id.get(hod_id)
+    student_name = _display_name(student_user, "Student")
+
+    results = {}
+    for item in items:
+        item_logs = logs_by_item.get(item.id, [])
+        event_by_role = {}
+        rejected_role = None
+        last_reviewer_name = None
+        for entry in item_logs:
+            actor = entry["log"].actor or users_by_name.get(entry["username"])
+            actor_name = _display_name(actor, entry["username"] or "Reviewer")
+            role_key = entry["role"] or (actor.db_role if actor else None)
+            if role_key:
+                event_by_role[role_key] = {
+                    "state": "rejected" if entry["is_reject"] else "approved",
+                    "actor_name": actor_name,
+                    "timestamp": _fmt_timeline_ts(entry["log"].timestamp),
+                    "comment": entry["comment"] or None,
+                }
+                last_reviewer_name = actor_name
+                if entry["is_reject"]:
+                    rejected_role = role_key
+
+        if target_type == "OD":
+            has_coord = bool(
+                getattr(item, "event_coordinator_id", None)
+                or item.status == RequestStatus.EVENT_COORDINATOR_APPROVED.value
+                or "event_coordinator" in event_by_role
+            )
+            stage_roles = (
+                ["event_coordinator", "mentor", "faculty", "hod"]
+                if has_coord
+                else ["mentor", "faculty", "hod"]
+            )
+        else:
+            stage_roles = ["mentor", "faculty", "hod"]
+
+        approver_obj = users_by_id.get(getattr(item, "approved_by", None))
+        if not last_reviewer_name and approver_obj:
+            last_reviewer_name = _display_name(approver_obj)
+        if item.status == RequestStatus.REJECTED.value and not rejected_role and approver_obj:
+            approver_role = approver_obj.db_role
+            if approver_role in stage_roles:
+                rejected_role = approver_role
+
+        coord_obj = users_by_id.get(getattr(item, "event_coordinator_id", None))
+        assignee_by_role = {
+            "event_coordinator": _display_name(coord_obj, "Event Coordinator"),
+            "mentor": _display_name(mentor_obj, "Assigned Mentor"),
+            "faculty": _display_name(faculty_obj, "Class Faculty"),
+            "hod": _display_name(hod_obj, "Department HOD"),
+        }
+
+        passed_roles = set()
+        current_role = None
+        if item.status == RequestStatus.PENDING.value:
+            current_role = stage_roles[0]
+        elif item.status == RequestStatus.EVENT_COORDINATOR_APPROVED.value:
+            passed_roles = {"event_coordinator"}
+            current_role = "mentor"
+        elif item.status == RequestStatus.MENTOR_APPROVED.value:
+            passed_roles = {r for r in ("event_coordinator", "mentor") if r in stage_roles}
+            current_role = "faculty"
+        elif item.status == RequestStatus.FACULTY_APPROVED.value:
+            passed_roles = {r for r in ("event_coordinator", "mentor", "faculty") if r in stage_roles}
+            current_role = "hod"
+        elif item.status == RequestStatus.APPROVED.value:
+            passed_roles = set(stage_roles)
+        elif item.status == RequestStatus.REJECTED.value and rejected_role in stage_roles:
+            rej_idx = stage_roles.index(rejected_role)
+            passed_roles = set(stage_roles[:rej_idx])
+
+        timeline = [
+            {
+                "key": "submitted",
+                "title": "Application Submitted",
+                "role": "Student",
+                "state": "completed",
+                "actor_name": student_name,
+                "timestamp": _fmt_timeline_ts(item.applied_on),
+                "comment": None,
+                "detail": f"Submitted by {student_name}",
+            }
+        ]
+
+        rejected_seen = False
+        for role_key in stage_roles:
+            role_label = _ROLE_LABELS[role_key]
+            assignee = assignee_by_role[role_key]
+            ev = event_by_role.get(role_key)
+
+            if item.status == RequestStatus.REJECTED.value and (rejected_seen or role_key == rejected_role):
+                if role_key == rejected_role:
+                    rejected_seen = True
+                    actor_name = (ev["actor_name"] if ev else None) or _display_name(approver_obj, assignee)
+                    ts = (ev["timestamp"] if ev else None) or _fmt_timeline_ts(item.reviewed_on)
+                    cmt = (ev["comment"] if ev else None) or item.review_comment
+                    timeline.append(
+                        {
+                            "key": role_key,
+                            "title": f"{role_label} Review",
+                            "role": role_label,
+                            "state": "rejected",
+                            "actor_name": actor_name,
+                            "timestamp": ts,
+                            "comment": cmt,
+                            "detail": f"Rejected by {actor_name}",
+                        }
+                    )
+                else:
+                    timeline.append(
+                        {
+                            "key": role_key,
+                            "title": f"{role_label} Review",
+                            "role": role_label,
+                            "state": "cancelled",
+                            "actor_name": assignee,
+                            "timestamp": None,
+                            "comment": None,
+                            "detail": "Not reached (application rejected earlier)",
+                        }
+                    )
+                continue
+
+            if ev and ev["state"] == "approved":
+                timeline.append(
+                    {
+                        "key": role_key,
+                        "title": f"{role_label} Review",
+                        "role": role_label,
+                        "state": "approved",
+                        "actor_name": ev["actor_name"],
+                        "timestamp": ev["timestamp"],
+                        "comment": ev["comment"],
+                        "detail": f"Approved by {ev['actor_name']}",
+                    }
+                )
+            elif role_key in passed_roles:
+                fallback_actor = _display_name(approver_obj, assignee) if role_key == stage_roles[-1] else assignee
+                fallback_ts = _fmt_timeline_ts(item.reviewed_on) if role_key == stage_roles[-1] else None
+                fallback_cmt = item.review_comment if role_key == stage_roles[-1] else None
+                timeline.append(
+                    {
+                        "key": role_key,
+                        "title": f"{role_label} Review",
+                        "role": role_label,
+                        "state": "approved",
+                        "actor_name": fallback_actor,
+                        "timestamp": fallback_ts,
+                        "comment": fallback_cmt,
+                        "detail": f"Approved by {fallback_actor}",
+                    }
+                )
+            elif role_key == current_role:
+                timeline.append(
+                    {
+                        "key": role_key,
+                        "title": f"{role_label} Review",
+                        "role": role_label,
+                        "state": "current",
+                        "actor_name": assignee,
+                        "timestamp": None,
+                        "comment": None,
+                        "detail": f"Awaiting review from {assignee}",
+                    }
+                )
+            else:
+                state = "cancelled" if item.status == RequestStatus.REJECTED.value else "upcoming"
+                detail = (
+                    "Application closed after rejection"
+                    if state == "cancelled"
+                    else f"Pending after earlier stage approval ({assignee})"
+                )
+                timeline.append(
+                    {
+                        "key": role_key,
+                        "title": f"{role_label} Review",
+                        "role": role_label,
+                        "state": state,
+                        "actor_name": assignee,
+                        "timestamp": None,
+                        "comment": None,
+                        "detail": detail,
+                    }
+                )
+
+        if item.status == RequestStatus.APPROVED.value:
+            final_actor = last_reviewer_name or _display_name(hod_obj, "HOD")
+            current_stage_label = f"Approved by {final_actor}"
+        elif item.status == RequestStatus.REJECTED.value:
+            rej_label = _ROLE_LABELS.get(rejected_role, "Reviewer")
+            rej_actor = (
+                event_by_role[rejected_role]["actor_name"]
+                if rejected_role in event_by_role
+                else last_reviewer_name or rej_label
+            )
+            current_stage_label = f"Rejected by {rej_actor} ({rej_label})"
+        elif current_role:
+            current_stage_label = f"Awaiting {_ROLE_LABELS[current_role]} Review"
+        else:
+            current_stage_label = f"Status: {item.status}"
+
+        results[item.id] = {
+            "timeline": timeline,
+            "current_stage_label": current_stage_label,
+            "reviewer_name": last_reviewer_name,
+            "reviewed_on": _fmt_timeline_ts(item.reviewed_on),
+        }
+
+    return results
+
+
 @bp.route("/leaves", methods=["GET"])
 @token_required
 def api_leaves(current_user):
     leaves = Leave.query.filter_by(requested_by=current_user.id).order_by(Leave.applied_on.desc()).all()
+    timelines = _build_request_timelines("Leave", leaves, current_user)
     result = []
     for l in leaves:
+        meta = timelines.get(l.id, {})
         result.append(
             {
                 "id": l.id,
@@ -443,6 +753,10 @@ def api_leaves(current_user):
                 "reason": l.reason,
                 "applied_on": l.applied_on.strftime("%Y-%m-%d %H:%M"),
                 "review_comment": l.review_comment,
+                "reviewed_on": meta.get("reviewed_on"),
+                "reviewer_name": meta.get("reviewer_name"),
+                "current_stage_label": meta.get("current_stage_label"),
+                "timeline": meta.get("timeline", []),
                 "has_proof": bool(l.proof_filename),
                 "proof_url": f"/api/v1/leaves/{l.id}/proof" if l.proof_filename else None,
             }
@@ -456,10 +770,12 @@ def api_leaves(current_user):
 @token_required
 def api_ods(current_user):
     ods = OD.query.filter_by(requested_by=current_user.id).order_by(OD.applied_on.desc()).all()
+    timelines = _build_request_timelines("OD", ods, current_user)
     result = []
     seen_dates = set()
     for o in ods:
         seen_dates.add(o.event_date)
+        meta = timelines.get(o.id, {})
         result.append(
             {
                 "id": o.id,
@@ -468,6 +784,10 @@ def api_ods(current_user):
                 "reason": o.reason,
                 "applied_on": o.applied_on.strftime("%Y-%m-%d %H:%M"),
                 "review_comment": o.review_comment,
+                "reviewed_on": meta.get("reviewed_on"),
+                "reviewer_name": meta.get("reviewer_name"),
+                "current_stage_label": meta.get("current_stage_label"),
+                "timeline": meta.get("timeline", []),
                 "has_proof": bool(o.proof_filename),
                 "proof_url": f"/api/v1/ods/{o.id}/proof" if o.proof_filename else None,
             }
@@ -482,6 +802,7 @@ def api_ods(current_user):
 
     for att in att_ods:
         if att.date not in seen_dates:
+            marked_ts = _fmt_timeline_ts(att.marked_on) or att.date.strftime("%Y-%m-%d")
             result.append(
                 {
                     "id": f"ATT-{att.id}",
@@ -490,6 +811,21 @@ def api_ods(current_user):
                     "reason": att.reason or "Faculty Marked On Duty Attendance",
                     "applied_on": att.marked_on.strftime("%Y-%m-%d %H:%M") if att.marked_on else att.date.strftime("%Y-%m-%d 00:00"),
                     "review_comment": "Recorded directly via Class Attendance",
+                    "reviewed_on": marked_ts,
+                    "reviewer_name": "Class Faculty",
+                    "current_stage_label": "Credited directly via Class Attendance",
+                    "timeline": [
+                        {
+                            "key": "marked",
+                            "title": "On Duty Credited in Attendance",
+                            "role": "Class Faculty",
+                            "state": "approved",
+                            "actor_name": "Class Faculty",
+                            "timestamp": marked_ts,
+                            "comment": att.reason or "Recorded directly via Class Attendance",
+                            "detail": "Marked OD during class attendance",
+                        }
+                    ],
                     "has_proof": False,
                     "proof_url": None,
                 }
@@ -1344,6 +1680,25 @@ def api_change_password(current_user):
     log_audit_event("PASSWORD_CHANGED", current_user)
 
     return jsonify({"message": "Password changed successfully"})
+
+
+@bp.route("/attendance/my-calendar", methods=["GET"])
+@token_required
+def api_my_attendance_calendar(current_user):
+    rows = (
+        AttendanceRecord.query.filter_by(student_id=current_user.id)
+        .order_by(AttendanceRecord.date.asc())
+        .all()
+    )
+    records = [
+        {
+            "date": r.date.strftime("%Y-%m-%d"),
+            "status": r.status,
+            "reason": r.reason or "",
+        }
+        for r in rows
+    ]
+    return jsonify({"records": records})
 
 
 @bp.route("/attendance", methods=["GET"])
