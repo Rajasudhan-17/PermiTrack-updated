@@ -1,17 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { Search, Eye, Paperclip } from 'lucide-react';
-import { FancyApplyOdIcon } from '../components/ui/FancyIcons';
+import { FancyApplyOdIcon, FancyOdIcon } from '../components/ui/FancyIcons';
 import {
   Button,
   Card,
   Input,
   StatusBadge,
   PageHeader,
-  ProgressRing,
   EmptyState,
 } from '../components/ui';
 import { RequestJourneyModal } from '../components/RequestJourneyModal';
-import type { RequestTimelineStep } from '../api/leaves';
+import { RequestStatsRow } from '../components/RequestStatsRow';
+import { leavesApi, RequestTimelineStep } from '../api/leaves';
 import { odApi, OdApiItem } from '../api/od';
 
 export interface OdRecord {
@@ -39,11 +39,18 @@ export const MyOdsPage: React.FC<{
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [selectedOd, setSelectedOd] = useState<OdRecord | null>(null);
   const [ods, setOds] = useState<OdRecord[]>([]);
+  const [odsTakenDays, setOdsTakenDays] = useState(0);
   const [, setLoading] = useState(true);
 
   useEffect(() => {
-    odApi.getOds()
-      .then((data: OdApiItem[]) => {
+    Promise.all([
+      odApi.getOds(),
+      leavesApi.getDashboard().catch(() => null),
+    ])
+      .then(([data, dashboardData]: [OdApiItem[], any]) => {
+        if (dashboardData?.attendance) {
+          setOdsTakenDays(dashboardData.attendance.od_days || 0);
+        }
         const mapped: OdRecord[] = data.map((item) => ({
           id: `OD-${item.id}`,
           numericId: item.id,
@@ -101,232 +108,113 @@ export const MyOdsPage: React.FC<{
         }
       />
 
-      {/* Asymmetric Screenshot 7 Grid */}
-      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-9 space-y-5">
-          {/* Top 3 Donut Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Card hoverable className="p-5">
-              <h3 className="text-sm font-bold text-text-primary mb-4">Approved ODs</h3>
-              <div className="flex items-center gap-4">
-                <ProgressRing value={approvedCount} max={Math.max(1, ods.length)} size={82} strokeWidth={9} variant="info">
-                  <span className="text-base font-bold text-text-primary font-display leading-none">{ods.length}</span>
-                  <span className="text-[10px] text-text-muted mt-0.5">Total</span>
-                </ProgressRing>
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-[#9AD6F5] mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{approvedCount}</div>
-                      <div className="text-[11px] text-text-muted">Credited</div>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-hero mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{Math.max(0, ods.length - approvedCount)}</div>
-                      <div className="text-[11px] text-text-muted">Other</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Card>
+      {/* Single-Column Full-Width Layout: Single Purple Pie Chart + ODs Taken Card + OD Calendar & Logs */}
+      <div className="relative z-10 space-y-5">
+        <RequestStatsRow
+          pieTitle="OD Status Overview"
+          pieSubtitle="Approved, in review, and rejected On Duty applications"
+          approvedCount={approvedCount}
+          inReviewCount={pendingCount}
+          rejectedCount={rejectedCount}
+          takenTitle="ODs Taken"
+          takenCount={odsTakenDays}
+          takenSubtitle="On Duty days credited from marked attendance"
+          takenIcon={<FancyOdIcon className="w-5 h-5" />}
+        />
 
-            <Card hoverable className="p-5">
-              <h3 className="text-sm font-bold text-text-primary mb-4">In Review</h3>
-              <div className="flex items-center gap-4">
-                <ProgressRing value={pendingCount} max={Math.max(1, ods.length)} size={82} strokeWidth={9} variant="primary">
-                  <span className="text-base font-bold text-text-primary font-display leading-none">{ods.length}</span>
-                  <span className="text-[10px] text-text-muted mt-0.5">Total</span>
-                </ProgressRing>
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-primary-pastel mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{pendingCount}</div>
-                      <div className="text-[11px] text-text-muted">Pending</div>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-hero mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{approvedCount + rejectedCount}</div>
-                      <div className="text-[11px] text-text-muted">Reviewed</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Card>
-
-            <Card hoverable className="p-5">
-              <h3 className="text-sm font-bold text-text-primary mb-4">Rejected ODs</h3>
-              <div className="flex items-center gap-4">
-                <ProgressRing value={rejectedCount} max={Math.max(1, ods.length)} size={82} strokeWidth={9} variant="danger">
-                  <span className="text-base font-bold text-text-primary font-display leading-none">{ods.length}</span>
-                  <span className="text-[10px] text-text-muted mt-0.5">Total</span>
-                </ProgressRing>
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-[#F29D9A] mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{rejectedCount}</div>
-                      <div className="text-[11px] text-text-muted">Rejected</div>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-hero mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{approvedCount}</div>
-                      <div className="text-[11px] text-text-muted">Approved</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Card>
+        {/* Single Combined OD Calendar & Logs Card */}
+        <Card className="p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-text-primary">OD Calendar & Logs</h3>
+              <p className="text-[11px] text-text-muted mt-0.5">{ods.length} total On Duty applications</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { value: 'ALL', label: 'All' },
+                { value: 'PENDING', label: 'Pending' },
+                { value: 'APPROVED', label: 'Approved' },
+                { value: 'REJECTED', label: 'Rejected' },
+              ].map((pill) => (
+                <button
+                  key={pill.value}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.value)}
+                  className={`px-3 py-1 rounded-pill text-[11px] font-semibold transition-colors ${
+                    statusFilter === pill.value
+                      ? 'bg-hero text-white'
+                      : 'border border-border text-text-secondary hover:bg-surface-elevated'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-            <Card className="xl:col-span-5 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-text-primary">Applied ODs</h3>
-                <span className="text-[11px] text-text-muted font-medium">{ods.length} items</span>
-              </div>
-              {ods.length === 0 ? (
-                <p className="text-xs text-text-muted py-6 text-center">No ODs submitted yet.</p>
-              ) : (
-                <div className="divide-y divide-border">
-                  {ods.slice(0, 8).map((od) => (
-                    <div
-                      key={od.id}
-                      onClick={() => setSelectedOd(od)}
-                      className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 cursor-pointer hover:bg-surface-elevated/60 -mx-2 px-2 rounded-md transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-text-primary truncate">{od.eventDate}</div>
-                        <div className="text-[11px] text-text-muted truncate mt-0.5">{od.eventTitle} • {od.approvalStage}</div>
-                      </div>
-                      <StatusBadge status={od.status} showIcon={false} size="sm" />
+          <Input
+            placeholder="Search by event title, purpose, ID..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            leftIcon={<Search className="w-4 h-4" />}
+          />
+
+          {filteredOds.length === 0 ? (
+            <EmptyState
+              title="No OD Records Found"
+              description="No On Duty requests match your search or filter criteria."
+              action={{
+                label: "Apply OD",
+                onClick: onApplyOdClick || (() => window.location.href = '/apply-od'),
+                icon: <FancyApplyOdIcon className="w-4 h-4" />
+              }}
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {filteredOds.map((od) => (
+                <div
+                  key={od.id}
+                  onClick={() => setSelectedOd(od)}
+                  className="p-3.5 rounded-xl border border-border bg-surface hover:bg-surface-elevated transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-full bg-info-pastel text-info font-bold text-[10px] flex items-center justify-center shrink-0">
+                      OD
                     </div>
-                  ))}
-                </div>
-              )}
-            </Card>
-
-            <Card className="xl:col-span-7 p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <h3 className="text-base font-bold text-text-primary">OD Schedule & Events</h3>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {[
-                    { value: 'ALL', label: 'All' },
-                    { value: 'PENDING', label: 'Pending' },
-                    { value: 'APPROVED', label: 'Approved' },
-                    { value: 'REJECTED', label: 'Rejected' },
-                  ].map((pill) => (
-                    <button
-                      key={pill.value}
-                      type="button"
-                      onClick={() => setStatusFilter(pill.value)}
-                      className={`px-3 py-1 rounded-pill text-[11px] font-semibold transition-colors ${
-                        statusFilter === pill.value
-                          ? 'bg-hero text-white'
-                          : 'border border-border text-text-secondary hover:bg-surface-elevated'
-                      }`}
-                    >
-                      {pill.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <Input
-                placeholder="Search by event title, purpose, ID..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                leftIcon={<Search className="w-4 h-4" />}
-              />
-
-              {filteredOds.length === 0 ? (
-                <EmptyState
-                  title="No OD Records Found"
-                  description="No On Duty requests match your search or filter criteria."
-                  action={{
-                    label: "Apply OD",
-                    onClick: onApplyOdClick || (() => window.location.href = '/apply-od'),
-                    icon: <FancyApplyOdIcon className="w-4 h-4" />
-                  }}
-                />
-              ) : (
-                <div className="space-y-2.5">
-                  {filteredOds.map((od) => (
-                    <div
-                      key={od.id}
-                      onClick={() => setSelectedOd(od)}
-                      className="p-3 rounded-xl border border-border bg-surface hover:bg-surface-elevated transition-colors flex items-center justify-between gap-3 cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3 min-w-0 pl-1">
-                        <div className="w-8 h-8 rounded-full bg-info-pastel text-info font-bold text-[10px] flex items-center justify-center shrink-0">
-                          OD
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-text-primary truncate flex items-center gap-1.5">
-                            <span>{od.eventTitle}</span>
-                            <span className="font-mono text-info font-semibold">• {od.id}</span>
-                            {od.hasProof && (
-                              <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-text-muted">
-                                <Paperclip className="w-3 h-3" /> Proof
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-text-muted truncate">{od.purpose} • {od.approvalStage}</div>
-                        </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-text-primary truncate flex flex-wrap items-center gap-1.5">
+                        <span>{od.eventTitle}</span>
+                        <span className="font-mono text-info font-semibold">• {od.id}</span>
+                        {od.hasProof && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-text-muted">
+                            <Paperclip className="w-3 h-3" /> Proof
+                          </span>
+                        )}
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="hidden sm:inline-block px-2.5 py-1 rounded-pill bg-info-pastel text-info text-[10px] font-semibold">
-                          {od.eventDate}
-                        </span>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Eye className="w-3.5 h-3.5" />}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedOd(od);
-                          }}
-                        >
-                          Track Journey
-                        </Button>
-                      </div>
+                      <div className="text-[11px] text-text-muted truncate mt-0.5">{od.purpose} • {od.approvalStage}</div>
                     </div>
-                  ))}
+                  </div>
+                  <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                    <span className="px-2.5 py-1 rounded-pill bg-info-pastel text-info text-[10px] font-semibold">
+                      {od.eventDate}
+                    </span>
+                    <StatusBadge status={od.status} showIcon={false} size="sm" />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Eye className="w-3.5 h-3.5" />}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedOd(od);
+                      }}
+                    >
+                      Track Journey
+                    </Button>
+                  </div>
                 </div>
-              )}
-            </Card>
-          </div>
-        </div>
-
-        {/* Right 3 Columns: OD Policy Card */}
-        <Card className="lg:col-span-3 p-5 space-y-4">
-          <h3 className="text-base font-bold text-text-primary">OD Approval Stages</h3>
-          <div className="space-y-3.5">
-            {[
-              { code: '24h', unit: 'PRE', title: 'Prior Submission', sub: 'Apply before event date' },
-              { code: 'EC', unit: 'REV', title: 'Event Coordinator', sub: 'Verifies event participation' },
-              { code: 'MTR', unit: 'REV', title: 'Mentor Review', sub: 'Checks attendance eligibility' },
-              { code: 'FAC', unit: 'REV', title: 'Class Advisor', sub: 'Validates class schedule' },
-              { code: 'HOD', unit: 'FIN', title: 'HOD Sign-Off', sub: 'Credits attendance automatically' },
-            ].map((rule) => (
-              <div key={rule.title} className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-md bg-bg-secondary flex flex-col items-center justify-center shrink-0">
-                  <span className="text-xs font-bold text-text-primary leading-none">{rule.code}</span>
-                  <span className="text-[9px] font-semibold text-text-muted mt-0.5">{rule.unit}</span>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-text-primary truncate">{rule.title}</div>
-                  <div className="text-[11px] text-text-muted truncate">{rule.sub}</div>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </Card>
       </div>
 

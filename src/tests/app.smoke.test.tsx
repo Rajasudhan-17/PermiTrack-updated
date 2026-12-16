@@ -420,10 +420,30 @@ describe('PermiTrack frontend hardening smoke suite', () => {
       },
     ]);
 
+    vi.spyOn(leavesApi, 'getDashboard').mockResolvedValue({
+      role: 'student',
+      attendance: {
+        present_days: 15,
+        absent_days: 1,
+        leave_days: 2,
+        od_days: 3,
+        total_working_days: 21,
+        percentage: 86,
+        min_required_percentage: 80,
+      },
+    } as any);
+
     const { unmount } = render(<MyLeavesPage />);
     await waitFor(() => {
       expect(screen.getAllByText('Track Journey').length).toBeGreaterThan(0);
     });
+    expect(screen.getByText('Leave Status Overview')).toBeTruthy();
+    expect(screen.getByText('Leaves Taken')).toBeTruthy();
+    expect(screen.getByText('2 marked days recorded')).toBeTruthy();
+    expect(screen.getByText('Leave Calendar & Logs')).toBeTruthy();
+    expect(screen.queryByText('Applied Leaves')).toBeNull();
+    expect(screen.queryByText('Leave Policy & Rules')).toBeNull();
+    expect(screen.queryByText('Closed / Rejected')).toBeNull();
     fireEvent.click(screen.getAllByText('Track Journey')[0]);
 
     await waitFor(() => {
@@ -457,6 +477,13 @@ describe('PermiTrack frontend hardening smoke suite', () => {
     await waitFor(() => {
       expect(screen.getAllByText('Track Journey').length).toBeGreaterThan(0);
     });
+    expect(screen.getByText('OD Status Overview')).toBeTruthy();
+    expect(screen.getByText('ODs Taken')).toBeTruthy();
+    expect(screen.getByText('3 marked days recorded')).toBeTruthy();
+    expect(screen.getByText('OD Calendar & Logs')).toBeTruthy();
+    expect(screen.queryByText('Applied ODs')).toBeNull();
+    expect(screen.queryByText('OD Approval Stages')).toBeNull();
+    expect(screen.queryByText('Rejected ODs')).toBeNull();
     fireEvent.click(screen.getAllByText('Track Journey')[0]);
 
     await waitFor(() => {

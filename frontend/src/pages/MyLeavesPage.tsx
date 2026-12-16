@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Search, Eye, Paperclip } from 'lucide-react';
 import {
   FancyApplyLeaveIcon,
+  FancyLeaveIcon,
 } from '../components/ui/FancyIcons';
 import {
   Button,
@@ -9,10 +10,10 @@ import {
   Input,
   StatusBadge,
   PageHeader,
-  ProgressRing,
   EmptyState,
 } from '../components/ui';
 import { RequestJourneyModal } from '../components/RequestJourneyModal';
+import { RequestStatsRow } from '../components/RequestStatsRow';
 import { leavesApi, LeaveApiItem, RequestTimelineStep } from '../api/leaves';
 
 export interface LeaveRecord {
@@ -43,11 +44,18 @@ export const MyLeavesPage: React.FC<{
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [selectedLeave, setSelectedLeave] = useState<LeaveRecord | null>(null);
   const [leaves, setLeaves] = useState<LeaveRecord[]>([]);
+  const [leavesTakenDays, setLeavesTakenDays] = useState(0);
   const [, setLoading] = useState(true);
 
   useEffect(() => {
-    leavesApi.getLeaves()
-      .then((data: LeaveApiItem[]) => {
+    Promise.all([
+      leavesApi.getLeaves(),
+      leavesApi.getDashboard().catch(() => null),
+    ])
+      .then(([data, dashboardData]: [LeaveApiItem[], any]) => {
+        if (dashboardData?.attendance) {
+          setLeavesTakenDays(dashboardData.attendance.leave_days || 0);
+        }
         const mapped: LeaveRecord[] = data.map((item) => {
           const s = new Date(item.start_date);
           const e = new Date(item.end_date);
@@ -117,239 +125,115 @@ export const MyLeavesPage: React.FC<{
         }
       />
 
-      {/* Screenshot 7 Asymmetric Layout: Left 9 cols (3 Donuts + 2 Cards) + Right 3 cols Tall Card */}
-      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Single-Column Full-Width Layout: Single Purple Pie Chart + Leaves Taken Card + Leave Calendar & Logs */}
+      <div className="relative z-10 space-y-5">
+        <RequestStatsRow
+          pieTitle="Leave Status Overview"
+          pieSubtitle="Approved, in review, and rejected leave applications"
+          approvedCount={approvedCount}
+          inReviewCount={pendingCount}
+          rejectedCount={rejectedCount}
+          takenTitle="Leaves Taken"
+          takenCount={leavesTakenDays}
+          takenSubtitle="Leave days counted from marked attendance"
+          takenIcon={<FancyLeaveIcon className="w-5 h-5" />}
+        />
 
-        {/* Left 9 Columns */}
-        <div className="lg:col-span-9 space-y-5">
-          {/* Top 3 Donut Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <Card hoverable className="p-5">
-              <h3 className="text-sm font-bold text-text-primary mb-4">Approved Leave</h3>
-              <div className="flex items-center gap-4">
-                <ProgressRing value={approvedCount} max={Math.max(1, leaves.length)} size={82} strokeWidth={9} variant="success">
-                  <span className="text-base font-bold text-text-primary font-display leading-none">{leaves.length}</span>
-                  <span className="text-[10px] text-text-muted mt-0.5">Total</span>
-                </ProgressRing>
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-[#9ED298] mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{approvedCount}</div>
-                      <div className="text-[11px] text-text-muted">Approved</div>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-hero mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{Math.max(0, leaves.length - approvedCount)}</div>
-                      <div className="text-[11px] text-text-muted">Other</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Card>
-
-            <Card hoverable className="p-5">
-              <h3 className="text-sm font-bold text-text-primary mb-4">In Review</h3>
-              <div className="flex items-center gap-4">
-                <ProgressRing value={pendingCount} max={Math.max(1, leaves.length)} size={82} strokeWidth={9} variant="primary">
-                  <span className="text-base font-bold text-text-primary font-display leading-none">{leaves.length}</span>
-                  <span className="text-[10px] text-text-muted mt-0.5">Total</span>
-                </ProgressRing>
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-primary-pastel mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{pendingCount}</div>
-                      <div className="text-[11px] text-text-muted">Pending</div>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-hero mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{approvedCount + rejectedCount}</div>
-                      <div className="text-[11px] text-text-muted">Reviewed</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Card>
-
-            <Card hoverable className="p-5">
-              <h3 className="text-sm font-bold text-text-primary mb-4">Closed / Rejected</h3>
-              <div className="flex items-center gap-4">
-                <ProgressRing value={rejectedCount} max={Math.max(1, leaves.length)} size={82} strokeWidth={9} variant="danger">
-                  <span className="text-base font-bold text-text-primary font-display leading-none">{leaves.length}</span>
-                  <span className="text-[10px] text-text-muted mt-0.5">Total</span>
-                </ProgressRing>
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-[#F29D9A] mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{rejectedCount}</div>
-                      <div className="text-[11px] text-text-muted">Rejected</div>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="w-2 h-2 rounded-full bg-hero mt-1 shrink-0" />
-                    <div>
-                      <div className="font-bold text-text-primary">{approvedCount}</div>
-                      <div className="text-[11px] text-text-muted">Approved</div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Card>
+        {/* Single Combined Leave Calendar & Logs Card */}
+        <Card className="p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-text-primary">Leave Calendar & Logs</h3>
+              <p className="text-[11px] text-text-muted mt-0.5">{leaves.length} total leave applications</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { value: 'ALL', label: 'All' },
+                { value: 'PENDING', label: 'Pending' },
+                { value: 'APPROVED', label: 'Approved' },
+                { value: 'REJECTED', label: 'Rejected' },
+              ].map((pill) => (
+                <button
+                  key={pill.value}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.value)}
+                  className={`px-3 py-1 rounded-pill text-[11px] font-semibold transition-colors ${
+                    statusFilter === pill.value
+                      ? 'bg-hero text-white'
+                      : 'border border-border text-text-secondary hover:bg-surface-elevated'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {/* Bottom 2-Column Split: Applied Leaves + Searchable History */}
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-            {/* Left (5 cols): Applied Leaves List (Exact Screenshot 7 Card) */}
-            <Card className="xl:col-span-5 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-text-primary">Applied Leaves</h3>
-                <span className="text-[11px] text-text-muted font-medium">{leaves.length} items</span>
-              </div>
+          <Input
+            placeholder="Search by reason, ID, or type..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            leftIcon={<Search className="w-4 h-4" />}
+          />
 
-              {leaves.length === 0 ? (
-                <p className="text-xs text-text-muted py-6 text-center">No leaves submitted yet.</p>
-              ) : (
-                <div className="divide-y divide-border">
-                  {leaves.slice(0, 8).map((leave) => (
-                    <div
-                      key={leave.id}
-                      onClick={() => openLeaveJourney(leave)}
-                      className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 cursor-pointer hover:bg-surface-elevated/60 -mx-2 px-2 rounded-md transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-text-primary truncate">{leave.startDate}</div>
-                        <div className="text-[11px] text-text-muted truncate mt-0.5">{leave.approvalStage}</div>
-                      </div>
-                      <StatusBadge status={leave.status} showIcon={false} size="sm" />
+          {filteredLeaves.length === 0 ? (
+            <EmptyState
+              title="No Leave Records Found"
+              description="No leave applications match your search or filter criteria."
+              action={{
+                label: "Apply Leave",
+                onClick: onApplyLeaveClick || (() => window.location.href = '/apply-leave'),
+                icon: <FancyApplyLeaveIcon className="w-4 h-4" />
+              }}
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {filteredLeaves.map((leave) => (
+                <div
+                  key={leave.id}
+                  onClick={() => openLeaveJourney(leave)}
+                  className="p-3.5 rounded-xl border border-border bg-surface hover:bg-surface-elevated transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-full bg-primary-subtle text-primary font-bold text-[11px] flex items-center justify-center shrink-0">
+                      {leave.totalDays}d
                     </div>
-                  ))}
-                </div>
-              )}
-            </Card>
-
-            {/* Right (7 cols): Leave Requests Directory & Filters */}
-            <Card className="xl:col-span-7 p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <h3 className="text-base font-bold text-text-primary">Leave Calendar & Logs</h3>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {[
-                    { value: 'ALL', label: 'All' },
-                    { value: 'PENDING', label: 'Pending' },
-                    { value: 'APPROVED', label: 'Approved' },
-                    { value: 'REJECTED', label: 'Rejected' },
-                  ].map((pill) => (
-                    <button
-                      key={pill.value}
-                      type="button"
-                      onClick={() => setStatusFilter(pill.value)}
-                      className={`px-3 py-1 rounded-pill text-[11px] font-semibold transition-colors ${
-                        statusFilter === pill.value
-                          ? 'bg-hero text-white'
-                          : 'border border-border text-text-secondary hover:bg-surface-elevated'
-                      }`}
-                    >
-                      {pill.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <Input
-                placeholder="Search by reason, ID, or type..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                leftIcon={<Search className="w-4 h-4" />}
-              />
-
-              {filteredLeaves.length === 0 ? (
-                <EmptyState
-                  title="No Leave Records Found"
-                  description="No leave applications match your search or filter criteria."
-                  action={{
-                    label: "Apply Leave",
-                    onClick: onApplyLeaveClick || (() => window.location.href = '/apply-leave'),
-                    icon: <FancyApplyLeaveIcon className="w-4 h-4" />
-                  }}
-                />
-              ) : (
-                <div className="space-y-2.5">
-                  {filteredLeaves.map((leave) => (
-                    <div
-                      key={leave.id}
-                      onClick={() => openLeaveJourney(leave)}
-                      className="p-3 rounded-xl border border-border bg-surface hover:bg-surface-elevated transition-colors flex items-center justify-between gap-3 cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3 min-w-0 pl-1">
-                        <div className="w-8 h-8 rounded-full bg-primary-subtle text-primary font-bold text-[11px] flex items-center justify-center shrink-0">
-                          {leave.totalDays}d
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-text-primary truncate flex items-center gap-1.5">
-                            <span>{leave.type}</span>
-                            <span className="font-mono text-primary font-semibold">• {leave.id}</span>
-                            {leave.hasProof && (
-                              <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-text-muted">
-                                <Paperclip className="w-3 h-3" /> Proof
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-text-muted truncate">{leave.reason} • {leave.approvalStage}</div>
-                        </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-text-primary truncate flex flex-wrap items-center gap-1.5">
+                        <span>{leave.type}</span>
+                        <span className="font-mono text-primary font-semibold">• {leave.id}</span>
+                        {leave.hasProof && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-text-muted">
+                            <Paperclip className="w-3 h-3" /> Proof
+                          </span>
+                        )}
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="hidden sm:inline-block px-2.5 py-1 rounded-pill bg-primary-subtle text-primary text-[10px] font-semibold">
-                          {leave.startDate}
-                        </span>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Eye className="w-3.5 h-3.5" />}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openLeaveJourney(leave);
-                          }}
-                        >
-                          Track Journey
-                        </Button>
-                      </div>
+                      <div className="text-[11px] text-text-muted truncate mt-0.5">{leave.reason} • {leave.approvalStage}</div>
                     </div>
-                  ))}
+                  </div>
+                  <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                    <span className="px-2.5 py-1 rounded-pill bg-primary-subtle text-primary text-[10px] font-semibold">
+                      {leave.endDate && leave.endDate !== leave.startDate
+                        ? `${leave.startDate} → ${leave.endDate}`
+                        : leave.startDate}
+                    </span>
+                    <StatusBadge status={leave.status} showIcon={false} size="sm" />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<Eye className="w-3.5 h-3.5" />}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openLeaveJourney(leave);
+                      }}
+                    >
+                      Track Journey
+                    </Button>
+                  </div>
                 </div>
-              )}
-            </Card>
-          </div>
-        </div>
-
-        {/* Right 3 Columns: Tall Policy & Calendar Card (Screenshot 7 Holidays Card) */}
-        <Card className="lg:col-span-3 p-5 space-y-4">
-          <h3 className="text-base font-bold text-text-primary">Leave Policy & Rules</h3>
-          <div className="space-y-3.5">
-            {[
-              { code: '01', unit: 'DAY', title: 'Single Day Leave', sub: 'Mentor + Faculty sign-off' },
-              { code: '02+', unit: 'MED', title: 'Medical Certificate', sub: 'Proof required for 2+ days' },
-              { code: '80%', unit: 'MIN', title: 'Attendance Floor', sub: 'Maintain semester eligibility' },
-              { code: 'EMG', unit: 'FAST', title: 'Emergency Leave', sub: 'Priority review routing' },
-              { code: 'HOD', unit: 'SIGN', title: 'Final Executive', sub: 'HOD approval completes flow' },
-              { code: 'PDF', unit: 'DOC', title: 'Protected Proof', sub: 'PNG, JPG, PDF up to 10MB' },
-            ].map((rule) => (
-              <div key={rule.title} className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-md bg-bg-secondary flex flex-col items-center justify-center shrink-0">
-                  <span className="text-xs font-bold text-text-primary leading-none">{rule.code}</span>
-                  <span className="text-[9px] font-semibold text-text-muted mt-0.5">{rule.unit}</span>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-text-primary truncate">{rule.title}</div>
-                  <div className="text-[11px] text-text-muted truncate">{rule.sub}</div>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </Card>
       </div>
 
