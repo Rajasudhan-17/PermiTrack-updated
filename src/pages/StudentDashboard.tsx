@@ -20,7 +20,6 @@ import {
   Card,
   StatusBadge,
   Badge,
-  ProgressRing,
   EmptyState,
   Modal,
   Toast,
@@ -339,8 +338,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
     }
   };
 
-  const absentPct = totalWorkingDays > 0 ? Math.max(0, 100 - attendancePercentage) : 0;
-
   const filteredRequests = useMemo(() => {
     if (applicationFilter === 'pending') {
       return requestsData.filter((r) => !['APPROVED', 'REJECTED'].includes(String(r.status).toUpperCase()));
@@ -473,8 +470,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
         </div>
       </div>
 
-      {/* ROW 1: 5 OVERLAPPING KPI CARDS (Screenshot 1 Layout) */}
-      <div className="relative z-10 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
+      {/* ROW 1: 4 OVERLAPPING KPI CARDS */}
+      <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Card hoverable className="p-5 flex flex-col justify-between gap-4">
           <div className="w-11 h-11 rounded-full bg-primary-subtle text-primary flex items-center justify-center">
             <Calendar className="w-5 h-5" />
@@ -521,35 +518,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = (props) => {
             <span className="text-2xl sm:text-3xl font-bold text-text-primary font-display">
               {attendancePercentage}%
             </span>
-          </div>
-        </Card>
-
-        {/* 5th Card: Donut Ring + 2-Dot Legend (Exact Screenshot 1 Card 5) */}
-        <Card hoverable className="col-span-2 md:col-span-1 p-4 sm:p-5 flex items-center justify-between gap-3">
-          <ProgressRing
-            value={attendancePercentage}
-            variant={isGoodStanding ? 'primary' : 'danger'}
-            size={84}
-            strokeWidth={9}
-          >
-            <span className="text-sm font-bold text-text-primary font-display leading-none">{totalWorkingDays}</span>
-            <span className="text-[9px] text-text-muted mt-0.5">Days</span>
-          </ProgressRing>
-          <div className="space-y-2 text-[11px]">
-            <div className="flex items-start gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-primary-pastel mt-1 shrink-0" />
-              <div>
-                <div className="font-bold text-text-primary">{attendancePercentage}%</div>
-                <div className="text-text-muted leading-tight">Present</div>
-              </div>
-            </div>
-            <div className="flex items-start gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-hero mt-1 shrink-0" />
-              <div>
-                <div className="font-bold text-text-primary">{absentPct}%</div>
-                <div className="text-text-muted leading-tight">Absent</div>
-              </div>
-            </div>
           </div>
         </Card>
       </div>
